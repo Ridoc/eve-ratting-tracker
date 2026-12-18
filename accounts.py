@@ -221,7 +221,7 @@ class Accounts:
             if path.startswith("/api/") or request.method != "GET":
                 response = JSONResponse({"detail": "Authentication required"}, 401)
             else:
-                response = HTMLResponse('<!doctype html><html><head><title>EVE Ratting Tracker</title><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="background:#08111d;color:#e7edf7;font-family:system-ui;display:grid;place-items:center;min-height:95vh"><main><h1>EVE Ratting Tracker</h1><p>Your characters. Your private tracker.</p><a style="color:#7dcfff" href="/login">Log in with EVE Online</a></main></body></html>')
+                response = HTMLResponse('<!doctype html><html><head><title>EVE Ratting Tracker</title><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="background:#08111d;color:#e7edf7;font-family:system-ui;display:grid;place-items:center;min-height:95vh"><main><h1>EVE Ratting Tracker</h1><p>Your characters. Your private tracker.</p><p>Corp sharing is opt-in per character and off by default.</p><a style="color:#7dcfff" href="/login">Log in with EVE Online</a></main></body></html>')
         elif not public and request.method not in ("GET", "HEAD", "OPTIONS") and not self.csrf_ok(request, session):
             response = JSONResponse({"detail": "Invalid CSRF token"}, 403)
         else:

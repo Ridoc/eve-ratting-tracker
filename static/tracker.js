@@ -257,6 +257,7 @@ async function startRun(){
   DATA.last_variants={...(DATA.last_variants||{}),[payload.anomaly]:payload.variant||"Default"};
   DATA.last_site=payload.anomaly;
   DATA.active=j.run;DATA.session=DATA.session||{id:j.session_id,sites:0,bounty:0};setStatus("Local data saved ✓ · ESI pending");renderSession();runningView(j.run);
+  fetch(`/api/run/${j.run.id}/ships/detect`,{method:"POST"}).catch(()=>{});
  }catch(err){
   try{
    const check=await fetch("/api/dashboard");if(check.ok){
@@ -268,6 +269,72 @@ async function startRun(){
   alert(err.name==="AbortError"?"The cloud took too long to confirm the site start. No active site was found.":"Could not start site: "+err.message);
   render();setStatus("");
  }finally{clearTimeout(timeout);}
+}
+let knownShipsCache=null;
+async function fetchKnownShips(){
+ if(knownShipsCache)return knownShipsCache;
+ try{
+  const r=await fetch("/api/ships/known");
+  if(r.ok){const j=await r.json();knownShipsCache=j.ok?(j.ships||[]):[];return knownShipsCache;}
+ }catch{}
+ return [];
+}
+async function fetchPilots(rid){
+ try{
+  const r=await fetch(`/api/run/${rid}`);
+  if(!r.ok)return null;
+  const j=await r.json();
+  return j.ok?(j.pilots||[]):null;
+ }catch{return null;}
+}
+function shipFitRow(p){
+ const name=escapeHtml(p.name||"");
+ const hasEft=!!(p.fit_eft&&p.fit_eft.trim());
+ return `<div class="ship-fit-row" data-cid="${p.character_id}">
+  <span class="ship-fit-name">${name}</span>
+  <input class="ship-fit-ship" list="knownShipsList" placeholder="Ship" maxlength="100" aria-label="Ship for ${name}" value="${escapeHtml(p.ship||"")}">
+  <input class="ship-fit-label" placeholder="Fit label" maxlength="80" aria-label="Fit label for ${name}" value="${escapeHtml(p.fit_label||"")}">
+  <button type="button" class="ship-fit-eft-toggle tiny" aria-expanded="${hasEft}">EFT${hasEft?" ●":""}</button>
+  <textarea class="ship-fit-eft${hasEft?"":" hidden"}" placeholder="Paste EFT fit (optional)" aria-label="EFT fit for ${name}">${escapeHtml(p.fit_eft||"")}</textarea>
+ </div>`;
+}
+function renderShipFits(pilots,knownShips){
+ const box=$("#shipFitsBox");if(!box)return;
+ const options=(knownShips||[]).map(s=>`<option value="${escapeHtml(s.ship||"")}">`).join("");
+ box.innerHTML=`<datalist id="knownShipsList">${options}</datalist>
+  <div class="ship-fits-head"><span class="eyebrow">Ships & Fits</span></div>
+  ${pilots.map(shipFitRow).join("") || '<div class="empty">No pilot data for this run.</div>'}`;
+ box.querySelectorAll(".ship-fit-row").forEach(row=>{
+  row.querySelector(".ship-fit-ship").addEventListener("input",()=>{row.dataset.dirtyShip="1"});
+  row.querySelector(".ship-fit-label").addEventListener("input",()=>{row.dataset.dirtyFitLabel="1"});
+  const toggle=row.querySelector(".ship-fit-eft-toggle"),area=row.querySelector(".ship-fit-eft");
+  toggle.addEventListener("click",()=>{
+   const open=area.classList.toggle("hidden")===false;
+   toggle.setAttribute("aria-expanded",String(open));
+   toggle.textContent=open||area.value.trim()?"EFT ●":"EFT";
+  });
+  area.addEventListener("input",()=>{row.dataset.dirtyFitEft="1";toggle.textContent=(!area.classList.contains("hidden")||area.value.trim())?"EFT ●":"EFT";});
+ });
+}
+function refreshUntouchedShipFits(pilots){
+ for(const p of pilots||[]){
+  const row=document.querySelector(`.ship-fit-row[data-cid="${p.character_id}"]`);
+  if(!row)continue;
+  if(row.dataset.dirtyShip!=="1"){const el=row.querySelector(".ship-fit-ship");if(el)el.value=p.ship||"";}
+  if(row.dataset.dirtyFitLabel!=="1"){const el=row.querySelector(".ship-fit-label");if(el)el.value=p.fit_label||"";}
+  if(row.dataset.dirtyFitEft!=="1"){const el=row.querySelector(".ship-fit-eft");if(el)el.value=p.fit_eft||"";}
+ }
+}
+function collectDirtyShipFits(){
+ const pilots=[];
+ document.querySelectorAll(".ship-fit-row").forEach(row=>{
+  const entry={character_id:Number(row.dataset.cid)};let dirty=false;
+  if(row.dataset.dirtyShip==="1"){entry.ship_name=row.querySelector(".ship-fit-ship").value;dirty=true;}
+  if(row.dataset.dirtyFitLabel==="1"){entry.fit_label=row.querySelector(".ship-fit-label").value;dirty=true;}
+  if(row.dataset.dirtyFitEft==="1"){entry.fit_eft=row.querySelector(".ship-fit-eft").value;dirty=true;}
+  if(dirty)pilots.push(entry);
+ });
+ return pilots;
 }
 async function completeRun(id){
  const btn=$("#completeBtn");if(btn)btn.disabled=true;setStatus("Freezing completion time…");
@@ -284,10 +351,11 @@ async function completeRun(id){
   setStatus("");
  }
 }
-function showQuickResult(run,escalations,bountyPending){
+async function showQuickResult(run,escalations,bountyPending){
  const m=$("#modalContent"), esc=escalations.map(x=>`<option>${escapeHtml(x)}</option>`).join("");
  m.innerHTML=`<div class="modal-head"><div><span class="eyebrow">Site complete</span><h2>${escapeHtml(run.anomaly)}</h2></div><button id="closeResult" class="icon-btn">×</button></div>
  <div class="result-summary"><div><span>Time</span><b>${run.duration_label}</b></div><div><span>Bounty</span><b>${bountyPending?"Pending ESI sync":fmtM(run.combined_bounty)}</b></div><div><span>Bounty ISK/hr</span><b>${bountyPending?"—":fmtM(run.isk_hr)}</b></div></div>
+ <div id="shipFitsBox" class="ship-fits-box"><div class="ship-fits-loading muted">Loading ships & fits…</div></div>
  <p class="hint">Only the details relevant to this result will appear.</p>
  <div class="quick-options">
   <label class="toggle-row"><input id="gotEsc" type="checkbox"><span>Escalation received</span></label>
@@ -318,6 +386,14 @@ function showQuickResult(run,escalations,bountyPending){
  $("#cancelCompletion").onclick=cancel;
  $("#saveNext").onclick=()=>finishResult(run.id);
  updateFields();showModal(cancel,"completion-modal");
+
+ const [pilots,knownShips]=await Promise.all([fetchPilots(run.id),fetchKnownShips()]);
+ if(!$("#shipFitsBox"))return;
+ renderShipFits(pilots||[],knownShips);
+ fetch(`/api/run/${run.id}/ships/detect`,{method:"POST"}).catch(()=>{}).then(async()=>{
+  const fresh=await fetchPilots(run.id);
+  if(fresh && $("#shipFitsBox"))refreshUntouchedShipFits(fresh);
+ });
 }
 async function cancelCompletion(id){
  const cancelBtn=$("#cancelCompletion"),saveBtn=$("#saveNext");
@@ -357,11 +433,20 @@ async function finishResult(id){
   let completeJson={};try{completeJson=await complete.json()}catch{}
   if(!complete.ok)throw new Error(completeJson.error||`Completion failed (${complete.status})`);
 
+  const dirtyShips=collectDirtyShipFits();
+  let shipsError=null;
+  if(dirtyShips.length){
+   try{
+    const sr=await fetch(`/api/run/${id}/ships`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pilots:dirtyShips})});
+    if(!sr.ok){const j=await sr.json().catch(()=>({}));shipsError=j.error||`Ships save failed (${sr.status})`;}
+   }catch(err){shipsError=err.message||"network error";}
+  }
+
   if(timerHandle)clearInterval(timerHandle);
   sessionStorage.removeItem("wave_"+window.__BOOTSTRAP__.account.id+"_"+id);
   hideModal();
   await refreshDashboard();
-  setStatus("Local data saved ✓ · ESI pending");
+  setStatus(shipsError?`⚠ Ships & fits not saved (site data saved ✓): ${shipsError}`:"Local data saved ✓ · ESI pending");
  }catch(err){
   alert("Could not save site result: "+err.message);
   if(btn){btn.disabled=false;btn.textContent="Save & Next Site";}

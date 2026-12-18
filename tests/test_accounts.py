@@ -103,7 +103,7 @@ def test_cross_user_all_resource_boundaries_and_empty_account(isolated, monkeypa
     assert b.post("/api/preferences/favorite-site",json={"anomaly":"Angel Haven","favorite":True,"user_id":1}).status_code==200
     assert b.get("/api/dashboard").json()["favorite_sites"]==["Angel Haven"]
     assert a.get("/api/dashboard").json()["favorite_sites"]==["Angel Hub"]
-    for path in ("/", "/history?analytics=1", "/dashboard", "/progression", "/progression?view=characters", "/?view=settings"):
+    for path in ("/", "/history?analytics=1", "/dashboard", "/progression", "/progression?view=characters", "/?view=settings", "/corp"):
         r=b.get(path);assert "PRIVATE-A" not in r.text and "PRIVATE-SESSION-A" not in r.text and "Pilot 1001" not in r.text
     for method,path,payload in [
         ("GET",f"/api/run/{rid}",None), ("DELETE",f"/api/run/{rid}",None),
@@ -115,6 +115,16 @@ def test_cross_user_all_resource_boundaries_and_empty_account(isolated, monkeypa
         ("GET",f"/api/session/{sid}",None), ("POST",f"/api/session/{sid}",{"notes":"stolen"}),
         ("DELETE",f"/api/session/{sid}",None), ("DELETE","/api/character/1001",None),
         ("POST","/api/character/1001/main",{}),
+        # BATCH_2 EDIT 7 (plan-spec-eve-ratting-ship-corp-sharing.yaml): ownership
+        # must be checked before any body validation, so these bodies are
+        # schema-valid -- a 404 here must come from the ownership check, not 422.
+        ("POST",f"/api/run/{rid}/ships",{"pilots":[{"character_id":1001,"fit_label":"stolen"}]}),
+        ("POST",f"/api/run/{rid}/ships/detect",{}),
+        # BATCH_4 EDIT 7 (plan-spec-eve-ratting-ship-corp-sharing.yaml): ownership
+        # must be checked before any body validation here too -- these bodies are
+        # schema-valid so a 404 is the ownership check, not a 400/422.
+        ("POST","/api/character/1001/corp-sharing",{"share":True}),
+        ("POST","/api/character/1001/corp-sharing",{"share_fits":False}),
     ]:
         r=b.request(method,path,json=payload)
         assert r.status_code==404,(path,r.text)
@@ -140,6 +150,7 @@ def test_login_connect_main_logout_and_csrf(isolated,monkeypatch):
     app=isolated;a=client(app);b=client(app)
     assert a.get("/api/dashboard").status_code==401
     assert "Log in with EVE Online" in a.get("/").text
+    corp_anon=a.get("/corp");assert corp_anon.status_code==200 and "Log in with EVE Online" in corp_anon.text and "corporation_id" not in corp_anon.text
     assert a.post("/access",data={"key":"old-key"}).status_code==401
     response=authenticate(app,monkeypatch,a,1001)
     assert response.status_code==303

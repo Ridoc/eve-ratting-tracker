@@ -55,6 +55,24 @@ Browse completed sites and sessions, including duration, bounty, ISK/h, bonuses,
 9. Use **Sync ESI** when needed. Bounty and ESS information is matched to your tracked activity as ESI data becomes available.
 10. Review your results in **Dashboard**, **History**, and **Progression**.
 
+## Ship Tracking
+
+- The ship flown is filled in from your ESI-synced character data as each site run starts. `ESI_SHIP_DETECT` only controls the manual **Detect Ship** action for an already-active run.
+- **Progression → Ship Performance** breaks down sites, pilots, average ISK/site and ISK/h, and best site by ship.
+- **Progression → Ship × Site** shows which ships perform best on which anomaly.
+- You can set a personal fit label per ship (e.g. "Ishtar - ratting fit") to tell builds apart in your own stats. The pasted EFT fitting text itself always stays private to you — only the label can ever be shared, and only if you opt in separately (see Corp Sharing & Privacy).
+
+## Corp Sharing & Privacy
+
+Corp sharing is **off by default** and opt-in per character, configured in **Settings**.
+
+- When you opt a character in, the **Corp** page becomes visible to other tracker users whose characters are currently in the same player corporation as yours.
+- It shows exactly one corporation per viewer: your Main character's corporation, or — if your Main isn't currently in a player corp or hasn't synced with EVE recently — that of your earliest-connected character who is in a player corporation and has synced recently. There is no corp picker; each account can only ever see its own corp.
+- Shared data is limited to: your character/pilot name, your corporation's name, sites completed, ratting time, bounty ISK, bounty ISK/h, best ISK/h, top site, ship types flown (with per-ship pilot counts and average durations), and ship × site breakdowns — never wallet, ESS, loot/salvage, escalations, rare spawns, notes, or systems/locations.
+- Fit labels are a second, separate opt-in. When enabled, only the label you typed is shared (e.g. "Ishtar - ratting fit") — the EFT fitting text itself is never shared.
+- Characters in an NPC corporation are never shared, and sharing requires an ESI sync within the last ~6 hours to stay live; a character that goes stale drops out of the corp view until it syncs again.
+- Toggling sharing off takes effect immediately. Set `CORP_SHARING_ENABLED=0` to disable the feature for the whole server.
+
 ## Understanding the Income Numbers
 
 **Ratting ISK/h** measures the ratting performance itself using **Bounty + ESS** over the tracked site time.

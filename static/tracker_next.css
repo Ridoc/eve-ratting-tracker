@@ -23,5 +23,18 @@
 /* Reversible completion modal actions. */
 .completion-cancel-note{margin:12px 0 0;padding:9px 10px;border:1px solid rgba(34,118,153,.38);border-radius:4px;background:rgba(4,25,38,.58);color:#87aabb;font-size:11px;line-height:1.45}
 .completion-actions{display:flex;justify-content:flex-end;gap:9px}.completion-actions #cancelCompletion{min-width:165px}.completion-actions #saveNext{min-width:165px}
-.modal.completion-modal{width:min(720px,100%)}
-@media(max-width:560px){.completion-actions{display:grid;grid-template-columns:1fr}.completion-actions button{width:100%}}
+.modal.completion-modal{width:min(720px,100%);max-height:calc(100vh - 32px);overflow:auto}
+@media(max-width:560px){.completion-actions{display:grid;grid-template-columns:1fr}.completion-actions button{width:100%}.modal.completion-modal{max-height:calc(100vh - 16px)}}
+
+/* Ships & fits (BATCH_3). */
+.ship-fits-box{display:grid;gap:8px;margin:14px 0;padding:12px;border:1px solid var(--border);border-radius:7px;background:var(--panel2)}
+.ship-fits-head{margin-bottom:2px}
+.ship-fit-row{display:grid;grid-template-columns:140px 1fr 1fr auto;gap:8px;align-items:center}
+.ship-fit-row+.ship-fit-row{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+.ship-fit-name{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ship-fit-ship,.ship-fit-label{width:100%;background:var(--panel2);border:1px solid var(--border);border-radius:5px;color:var(--text);padding:7px 8px;font-size:12px}
+.ship-fit-eft-toggle{min-height:28px}
+.ship-fit-eft{grid-column:1/-1;width:100%;min-height:72px;background:var(--panel2);border:1px solid var(--border);border-radius:5px;color:var(--text);padding:8px;font-size:11px;font-family:monospace}
+.ship-fit-eft.hidden{display:none}
+.ship-fits-loading{padding:4px 2px}
+@media(max-width:700px){.ship-fit-row{grid-template-columns:1fr}.ship-fit-row+.ship-fit-row{margin-top:14px;padding-top:12px}}
