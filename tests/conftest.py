@@ -63,6 +63,12 @@ def test_app(tmp_path_factory):
         "PYTHONUNBUFFERED": "1",
         "ESI_AUTO_SYNC_INITIAL_DELAY_SECONDS": "3600",
         "ESI_AUTO_SYNC_SECONDS": "1800",
+        # BATCH_2 (plan-spec-eve-ratting-ship-corp-sharing.yaml EDIT 6): no real ESI
+        # traffic from the subprocess test server's ship-detect path.
+        "ESI_SHIP_DETECT": "0",
+        # BATCH_5 EDIT 6: no real ESI traffic from the subprocess test server's
+        # corp-sharing opt-in affiliation check either.
+        "CORP_OPTIN_AFFILIATION": "0",
     })
 
     # Never leave the app server writing to an undrained PIPE. The regression
@@ -109,6 +115,22 @@ def test_app(tmp_path_factory):
                 (90000001, "Playwright Pilot", "fake-token", "fake-refresh", 4102444800, now,
                  "W-16DY", "Praxis", now),
             )
+            # DESIGN.TEST_ESI_SEED (plan-spec-eve-ratting-ship-corp-sharing.yaml):
+            # lets the subprocess test server and browser-qa resolve these ship
+            # names with zero network. IDs/groups ESI-verified 2026-12-18.
+            far_future = "2099-01-01T00:00:00+00:00"
+            c.execute("INSERT OR REPLACE INTO type_names(type_id,name) VALUES(47466,'Praxis')")
+            c.execute("INSERT OR REPLACE INTO type_names(type_id,name) VALUES(17715,'Gila')")
+            for key, payload in (
+                ('public:/universe/types/47466/?{}', '{"type_id":47466,"name":"Praxis","group_id":27}'),
+                ('public:/universe/types/17715/?{}', '{"type_id":17715,"name":"Gila","group_id":26}'),
+                ('public:/universe/groups/27/?{}', '{"group_id":27,"category_id":6}'),
+                ('public:/universe/groups/26/?{}', '{"group_id":26,"category_id":6}'),
+            ):
+                c.execute(
+                    "INSERT INTO esi_cache(cache_key,payload_json,expires_at,updated_at) VALUES(?,?,?,?)",
+                    (key, payload, far_future, now),
+                )
         yield {"base_url": base_url, "work": work, "process": proc,"cookies":{"tracker_session":raw},"headers":{"X-CSRF-Token":csrf}}
     finally:
         proc.terminate()
@@ -168,5 +190,13 @@ def clean_runtime_data(test_app):
         # Tracker preferences are intentionally persistent in production, but
         # regression scenarios must start from a known account preference state.
         c.execute("UPDATE users SET favorite_sites_json=NULL,last_site=NULL,last_participants_json=NULL,site_variants_json=NULL")
+        # BATCH_2 EDIT 6: ship-override/detect tests mutate the fixture
+        # character's cached ship and remembered fits; restore the legacy-shaped
+        # cache (tests/conftest.py seed comment above) so later tests in the
+        # same session see the same starting state as a fresh fixture.
+        c.execute("UPDATE characters SET remembered_fits_json=NULL,cache_ship_name='Praxis',cache_ship_type_id=NULL WHERE character_id=90000001")
+        # BATCH_5 EDIT 6: corp-sharing toggle tests opt the fixture character in/out
+        # and set a resolved corporation_id; restore the untouched starting state.
+        c.execute("UPDATE characters SET share_corp_stats=0,share_corp_fits=0,corporation_id=NULL WHERE character_id=90000001")
     yield
 

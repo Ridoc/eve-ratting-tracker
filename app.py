@@ -1,5 +1,6 @@
 
-import os,time,json,base64,sqlite3,secrets,asyncio,re,hashlib,threading
+import os,time,json,base64,sqlite3,secrets,asyncio,re,hashlib,threading,unicodedata
+from collections import deque
 from datetime import datetime,timezone,timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -25,6 +26,9 @@ CALLBACK_URL=os.getenv("EVE_CALLBACK_URL",f"https://{_render_host}/callback" if 
 HOST=os.getenv("TRACKER_HOST","127.0.0.1"); PORT=int(os.getenv("TRACKER_PORT","8000"))
 AUTO_SYNC_INTERVAL_SECONDS=max(60,int(os.getenv("ESI_AUTO_SYNC_SECONDS","1800")))
 AUTO_SYNC_INITIAL_DELAY_SECONDS=max(1,int(os.getenv("ESI_AUTO_SYNC_INITIAL_DELAY_SECONDS","10")))
+ESI_SHIP_DETECT=os.getenv("ESI_SHIP_DETECT","1")!="0"
+CORP_SHARING_ENABLED=os.getenv("CORP_SHARING_ENABLED","1")!="0"
+CORP_OPTIN_AFFILIATION=os.getenv("CORP_OPTIN_AFFILIATION","1")!="0"
 
 SCOPES=["esi-skills.read_skills.v1","esi-skills.read_skillqueue.v1","esi-wallet.read_character_wallet.v1","esi-location.read_location.v1","esi-location.read_ship_type.v1"]
 SSO_AUTHORIZE="https://login.eveonline.com/v2/oauth/authorize/"
@@ -202,6 +206,15 @@ def init_db():
             ensure_col(c,"runs",d if USE_POSTGRES else d.replace("BIGINT","INTEGER").replace("DOUBLE PRECISION","REAL"))
         for d in ["cache_system_name TEXT","cache_ship_name TEXT","last_esi_sync TEXT","character_role TEXT DEFAULT 'alt'","connected INTEGER DEFAULT 1"]:
             ensure_col(c,"characters",d)
+        ensure_col(c,"runs","bounty_split_json TEXT")
+        for d in ["cache_ship_type_id BIGINT","remembered_fits_json TEXT"]:
+            ensure_col(c,"characters",d if USE_POSTGRES else d.replace("BIGINT","INTEGER"))
+        ensure_col(c,"characters","share_corp_stats INTEGER DEFAULT 0")
+        ensure_col(c,"characters","share_corp_fits INTEGER DEFAULT 0")
+        ensure_col(c,"characters","share_corp_changed_at TEXT")
+        for d in ["corporation_id BIGINT"]:
+            ensure_col(c,"characters",d if USE_POSTGRES else d.replace("BIGINT","INTEGER"))
+        ensure_col(c,"characters","corporation_checked_at TEXT")
         migrate(c,USE_POSTGRES,ensure_col)
 init_db()
 
@@ -280,6 +293,8 @@ async def refresh(row):
         r.raise_for_status(); t=r.json()
     claims=await accounts.validate_token(t["access_token"])
     if claims["sub"]!=f"CHARACTER:EVE:{row['character_id']}" or claims["owner"]!=row["owner_hash"]:
+        with db() as c:
+            c.execute(f"UPDATE characters SET share_corp_stats=0,share_corp_fits=0 WHERE characters.user_id={user_id()} AND character_id=?",(row["character_id"],))
         raise ValueError("Character ownership changed")
     a=t["access_token"]; rr=t.get("refresh_token",row["refresh_token"]); ex=int(time.time())+int(t.get("expires_in",1200))
     with db() as c:c.execute(f"UPDATE characters SET access_token=?,refresh_token=?,expires_at=? WHERE characters.user_id={user_id()} AND character_id=?",(a,rr,ex,row["character_id"]))
@@ -326,6 +341,201 @@ async def resolve_type_names(type_ids):
     return out
 
 
+class ShipNameError(Exception):
+    def __init__(self,status,message):
+        super().__init__(message)
+        self.status=status
+        self.message=message
+
+_CONTROL_CHAR_RE=re.compile(r"[\x00-\x1f\x7f]")
+# Cc/Cf/Zl/Zp also catch C1 controls, bidi overrides and zero-width/line-separator
+# characters that _CONTROL_CHAR_RE misses, so a stored fit_label (shown to other
+# corp members from BATCH_4 on) or ship_name can't carry hidden/spoofing glyphs.
+_UNWANTED_UNICODE_CATEGORIES={"Cc","Cf","Zl","Zp"}
+def _has_unwanted_chars(s):
+    return any(unicodedata.category(ch) in _UNWANTED_UNICODE_CATEGORIES for ch in s)
+def _strip_unwanted_chars(s):
+    return "".join(ch for ch in s if unicodedata.category(ch) not in _UNWANTED_UNICODE_CATEGORIES)
+_SHIP_NEG_CACHE={}
+_SHIP_LOOKUP_BUDGET={}
+_ESI_BACKOFF_UNTIL=None
+_AFFILIATION_MEMO={}
+
+def esi_backoff_active():
+    return _ESI_BACKOFF_UNTIL is not None and utcnow()<_ESI_BACKOFF_UNTIL
+
+def esi_backoff_start():
+    global _ESI_BACKOFF_UNTIL
+    _ESI_BACKOFF_UNTIL=utcnow()+timedelta(seconds=60)
+
+def _esi_cache_peek(path):
+    cache_key="public:"+path+"?"+json.dumps({},sort_keys=True,separators=(",",":"))
+    with db() as c:
+        row=c.execute("SELECT payload_json,expires_at FROM esi_cache WHERE cache_key=?",(cache_key,)).fetchone()
+    if row and row["expires_at"]:
+        try:
+            if parse_iso(row["expires_at"])>utcnow():
+                return json.loads(row["payload_json"])
+        except Exception:pass
+    return None
+
+def _ship_negative_cache_get(key):
+    exp=_SHIP_NEG_CACHE.get(key)
+    return bool(exp and exp>utcnow())
+
+def _ship_negative_cache_set(key):
+    if key not in _SHIP_NEG_CACHE and len(_SHIP_NEG_CACHE)>=1000:
+        _SHIP_NEG_CACHE.pop(next(iter(_SHIP_NEG_CACHE)))
+    _SHIP_NEG_CACHE[key]=utcnow()+timedelta(hours=1)
+
+def _affiliation_memo_set(cid,corp,now):
+    if cid not in _AFFILIATION_MEMO and len(_AFFILIATION_MEMO)>=1000:
+        _AFFILIATION_MEMO.pop(next(iter(_AFFILIATION_MEMO)))
+    _AFFILIATION_MEMO[cid]=(corp,now+timedelta(seconds=60))
+
+def _ship_budget_check_and_consume(uid):
+    dq=_SHIP_LOOKUP_BUDGET.setdefault(uid,deque())
+    now=utcnow()
+    while dq and (now-dq[0]).total_seconds()>60:
+        dq.popleft()
+    if len(dq)>=10:
+        return False
+    dq.append(now)
+    return True
+
+async def resolve_ship_name(name):
+    """SHIP_NAME_RESOLVE S1-S5. Returns (type_id, canonical_name) or raises ShipNameError."""
+    stripped=name.strip()
+    if len(stripped)>100 or _CONTROL_CHAR_RE.search(stripped) or _has_unwanted_chars(stripped):
+        raise ShipNameError(400,"Invalid ship name.")
+    key=stripped.casefold()
+    if _ship_negative_cache_get(key):
+        raise ShipNameError(400,"Unknown ship name.")
+
+    with db() as c:
+        row=c.execute("SELECT type_id,name FROM type_names WHERE LOWER(name)=LOWER(?)",(stripped,)).fetchone()
+    candidate_id=row["type_id"] if row else None
+    candidate_name=row["name"] if row else None
+
+    needs_network=candidate_id is None
+    if candidate_id is not None:
+        type_payload=_esi_cache_peek(f"/universe/types/{candidate_id}/")
+        if type_payload is None:
+            needs_network=True
+        else:
+            gid=type_payload.get("group_id")
+            if gid is not None and _esi_cache_peek(f"/universe/groups/{gid}/") is None:
+                needs_network=True
+
+    if needs_network:
+        if esi_backoff_active():
+            raise ShipNameError(503,"ship lookup unavailable")
+        if not _ship_budget_check_and_consume(user_id()):
+            raise ShipNameError(429,"too many ship lookups, try again shortly")
+
+    try:
+        if candidate_id is None:
+            h={"Accept":"application/json","Content-Type":"application/json","User-Agent":"Rafael-EVE-Ratting-Tracker/8.3","X-Compatibility-Date":COMPAT_DATE}
+            async with httpx.AsyncClient(timeout=15) as cl:
+                r=await cl.post(ESI+"/universe/ids",headers=h,json=[stripped])
+                r.raise_for_status()
+                data=r.json()
+            hits=(data or {}).get("inventory_types") or []
+            if len(hits)!=1:
+                _ship_negative_cache_set(key)
+                raise ShipNameError(400,"Unknown ship name.")
+            candidate_id=int(hits[0]["id"]);candidate_name=hits[0].get("name",stripped)
+            with db() as c:
+                if USE_POSTGRES:c.execute("INSERT INTO type_names(type_id,name) VALUES(?,?) ON CONFLICT(type_id) DO UPDATE SET name=EXCLUDED.name",(candidate_id,candidate_name))
+                else:c.execute("INSERT OR REPLACE INTO type_names(type_id,name) VALUES(?,?)",(candidate_id,candidate_name))
+
+        type_payload=await esi_get(f"/universe/types/{candidate_id}/")
+        gid=type_payload.get("group_id")
+        group_payload=await esi_get(f"/universe/groups/{gid}/") if gid is not None else {}
+        if group_payload.get("category_id")!=6:
+            _ship_negative_cache_set(key)
+            raise ShipNameError(400,"Not a ship.")
+    except ShipNameError:
+        raise
+    except httpx.HTTPStatusError as e:
+        code=e.response.status_code if e.response is not None else 0
+        if code in (420,429) or code>=500:
+            esi_backoff_start()
+            raise ShipNameError(503,"ship lookup unavailable")
+        # Any other 4xx (400/401/403/404/408/410/413/422...) is "ESI rejected
+        # this input", not an ESI outage, so it must never arm the shared backoff.
+        _ship_negative_cache_set(key)
+        raise ShipNameError(400,"Unknown ship name.")
+    except httpx.TransportError:
+        esi_backoff_start()
+        raise ShipNameError(503,"ship lookup unavailable")
+    except Exception:
+        # A malformed/unexpected ESI response body (JSON/KeyError/ValueError) or a
+        # local DB error is not evidence ESI itself is down, so don't arm the backoff.
+        raise ShipNameError(502,"ship lookup failed")
+
+    return candidate_id,candidate_name
+
+
+async def fetch_affiliations(ids):
+    """AFFILIATION_RULES: POST /characters/affiliation for ids not already
+    memoized (60s, cross-request) in _AFFILIATION_MEMO. Raises on any failure
+    (timeout, 5xx, 4xx) so callers fail closed; only a TransportError or a
+    420/429/5xx status arms the shared ESI_PUBLIC_BACKOFF (mirrors
+    resolve_ship_name's error handling) -- an ordinary 4xx is "ESI rejected
+    this input", not an outage. Returns {character_id: corporation_id} only
+    for ids ESI actually returned with a corporation_id present; an omitted
+    id, or one returned without a corporation_id, is absent from the result."""
+    ids=sorted({int(x) for x in ids if x})
+    if not ids:return {}
+    now=utcnow()
+    out={}
+    pending=[]
+    for cid in ids:
+        memo=_AFFILIATION_MEMO.get(cid)
+        if memo and memo[1]>now:
+            if memo[0] is not None:out[cid]=memo[0]
+        else:
+            pending.append(cid)
+    if not pending:return out
+    if esi_backoff_active():
+        raise RuntimeError("ESI backoff active")
+    h={"Accept":"application/json","Content-Type":"application/json","User-Agent":"Rafael-EVE-Ratting-Tracker/8.3","X-Compatibility-Date":COMPAT_DATE}
+    try:
+        for i in range(0,len(pending),1000):
+            chunk=pending[i:i+1000]
+            async with httpx.AsyncClient(timeout=10) as cl:
+                r=await cl.post(ESI+"/characters/affiliation",headers=h,json=chunk)
+                r.raise_for_status()
+                data=r.json()
+            chunk_set=set(chunk)
+            seen=set()
+            for item in (data or []):
+                if item.get("character_id") is None:continue
+                item_cid=int(item["character_id"])
+                if item_cid not in chunk_set:continue
+                seen.add(item_cid)
+                corp=item.get("corporation_id")
+                corp=int(corp) if corp is not None else None
+                if corp is not None:out[item_cid]=corp
+                _affiliation_memo_set(item_cid,corp,now)
+            for cid in chunk:
+                if cid not in seen:
+                    _affiliation_memo_set(cid,None,now)
+    except httpx.HTTPStatusError as e:
+        code=e.response.status_code if e.response is not None else 0
+        if code in (420,429) or code>=500:
+            esi_backoff_start()
+        raise
+    except httpx.TransportError:
+        esi_backoff_start()
+        raise
+    return out
+
+def is_player_corp(corp_id):
+    return corp_id is not None and not (1_000_000<=int(corp_id)<=1_999_999)
+
+
 def auto_match_ess(c,cid,eid,dt):
     cand=c.execute(f"SELECT id,ended_at FROM sessions WHERE sessions.user_id={user_id()} AND status='complete' AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 8").fetchall()
     p=[]
@@ -341,7 +551,7 @@ async def sync_character(cid):
     skills=await esi_get(f"/characters/{cid}/skills/",tok)
     queue=await esi_get(f"/characters/{cid}/skillqueue/",tok)
     journal=await esi_get(f"/characters/{cid}/wallet/journal/",tok)
-    cache_system=None; cache_ship=None; cache_security=None; affiliation=None; location_updated=None
+    cache_system=None; cache_ship=None; cache_ship_type_id=None; cache_security=None; affiliation=None; location_updated=None
     try:
         loc=await esi_get(f"/characters/{cid}/location/",tok)
         system=await esi_get(f"/universe/systems/{int(loc['solar_system_id'])}/")
@@ -351,7 +561,8 @@ async def sync_character(cid):
     except:pass
     try:
         sh=await esi_get(f"/characters/{cid}/ship/",tok)
-        cache_ship=await type_name(sh.get("ship_type_id"))
+        cache_ship_type_id=sh.get("ship_type_id")
+        cache_ship=await type_name(cache_ship_type_id)
     except:pass
     try:
         pub=await esi_get(f"/characters/{cid}/")
@@ -360,11 +571,18 @@ async def sync_character(cid):
         elif pub.get("corporation_id"):
             affiliation=(await esi_get(f"/corporations/{int(pub['corporation_id'])}/")).get("name")
     except Exception:pass
+    new_corp_id=None;corp_checked=None
+    try:
+        corp_by_cid=await fetch_affiliations([cid])
+        if cid in corp_by_cid:
+            new_corp_id=corp_by_cid[cid]
+            corp_checked=iso()
+    except Exception:pass
     synced=iso()
     with db() as c:
         c.execute("UPDATE characters SET cache_system_name=?,cache_security=?,cache_affiliation=?,location_updated_at=? WHERE character_id=? AND user_id=?",(cache_system,cache_security,affiliation,location_updated,cid,user_id()))
         c.execute(f"INSERT INTO skill_snapshots(user_id,character_id,captured_at,total_sp,skills_json,queue_json) VALUES({user_id()},?,?,?,?,?)",(cid,synced,int(skills.get("total_sp",0)),json.dumps(skills.get("skills",[])),json.dumps(queue)))
-        c.execute(f"UPDATE characters SET cache_system_name=COALESCE(?,cache_system_name),cache_ship_name=COALESCE(?,cache_ship_name),last_esi_sync=? WHERE characters.user_id={user_id()} AND character_id=?",(cache_system,cache_ship,synced,cid))
+        c.execute(f"UPDATE characters SET cache_system_name=COALESCE(?,cache_system_name),cache_ship_name=COALESCE(?,cache_ship_name),cache_ship_type_id=COALESCE(?,cache_ship_type_id),last_esi_sync=?,corporation_id=COALESCE(?,corporation_id),corporation_checked_at=COALESCE(?,corporation_checked_at) WHERE characters.user_id={user_id()} AND character_id=?",(cache_system,cache_ship,cache_ship_type_id,synced,new_corp_id,corp_checked,cid))
         for j in journal:
             c.execute(f"INSERT INTO wallet_entries(user_id,entry_id,character_id,date,amount,balance,ref_type,description,raw_json) VALUES({user_id()},?,?,?,?,?,?,?,?) ON CONFLICT(character_id,entry_id) DO NOTHING",(j.get("id"),cid,j.get("date"),money(j.get("amount")),j.get("balance"),j.get("ref_type"),j.get("description"),json.dumps(j))) if USE_POSTGRES else c.execute(f"INSERT OR IGNORE INTO wallet_entries(user_id,entry_id,character_id,date,amount,balance,ref_type,description,raw_json) VALUES({user_id()},?,?,?,?,?,?,?,?)",(j.get("id"),cid,j.get("date"),money(j.get("amount")),j.get("balance"),j.get("ref_type"),j.get("description"),json.dumps(j)))
             if "ess" in (j.get("ref_type") or "").lower() and money(j.get("amount"))>0:
@@ -407,12 +625,380 @@ def ensure_session(c,st):
     if USE_POSTGRES:return c.execute(f"INSERT INTO sessions(user_id,started_at,status) VALUES({user_id()},?,'active') RETURNING id",(st,)).fetchone()["id"]
     return c.execute(f"INSERT INTO sessions(user_id,started_at,status) VALUES({user_id()},?,'active')",(st,)).lastrowid
 
+def ship_key(ship_type_id,ship):
+    if ship_type_id:return f"t:{ship_type_id}"
+    if ship:return f"n:{ship}"
+    return None
+
+def normalize_run_ships(raw):
+    if not raw:return []
+    try:data=json.loads(raw)
+    except Exception:return []
+    if not isinstance(data,list):return []
+    out=[]
+    for item in data:
+        if not isinstance(item,dict):continue
+        if "ship_source" in item or "character_id" in item:
+            out.append({
+                "character_id":item.get("character_id"),"character":item.get("character"),
+                "ship_type_id":item.get("ship_type_id"),"ship":item.get("ship"),
+                "ship_source":item.get("ship_source") or "legacy",
+                "fit_label":item.get("fit_label"),"fit_eft":item.get("fit_eft"),
+            })
+        else:
+            out.append({
+                "character_id":None,"character":item.get("character"),
+                "ship_type_id":None,"ship":item.get("ship"),
+                "ship_source":"legacy","fit_label":None,"fit_eft":None,
+            })
+    return out
+
+def pilot_match(run,names_by_cid):
+    try:pids=json.loads(run["participants_json"])
+    except Exception:pids=[]
+    entries=normalize_run_ships(run["ships_json"])
+    by_cid={e["character_id"]:e for e in entries if e.get("character_id") is not None}
+    legacy=[e for e in entries if e.get("character_id") is None]
+    by_name={}
+    for e in legacy:
+        if e.get("character") and e["character"] not in by_name:
+            by_name[e["character"]]=e
+    rows=[]
+    for cid in pids:
+        name=names_by_cid.get(cid)
+        if cid in by_cid:
+            e=by_cid[cid]
+        elif name and name in by_name:
+            e=by_name[name]
+        elif len(pids)==1 and len(legacy)==1:
+            e=legacy[0]
+        else:
+            e=None
+        rows.append({
+            "character_id":cid,"name":name,
+            "ship_type_id":e.get("ship_type_id") if e else None,
+            "ship":e.get("ship") if e else None,
+            "ship_source":e.get("ship_source") if e else None,
+            "fit_label":e.get("fit_label") if e else None,
+            "fit_eft":e.get("fit_eft") if e else None,
+        })
+    return rows
+
+def pilot_bounty(run,cid):
+    split_raw=run["bounty_split_json"]
+    if split_raw:
+        try:split=json.loads(split_raw)
+        except Exception:split=None
+        if isinstance(split,dict):
+            key=str(cid)
+            if key in split:return money(split[key])
+    try:pids=json.loads(run["participants_json"])
+    except Exception:pids=[]
+    if len(pids)==1 and cid in pids:return money(run["combined_bounty"])
+    return None
+
+def pilot_run_entries(runs,names_by_cid,*,cutoff,now,only_characters=None,include_pending=False):
+    for run in runs:
+        if run["status"]!="complete":continue
+        ended_at=run["ended_at"]
+        if not ended_at:continue
+        try:ended=parse_iso(ended_at)
+        except Exception:continue
+        if not (cutoff<=ended<=now):continue
+        if not include_pending and not run["esi_synced_at"]:continue
+        rows=pilot_match(run,names_by_cid)
+        seconds=effective_run_seconds(run,now)
+        for row in rows:
+            cid=row["character_id"]
+            if only_characters is not None and cid not in only_characters:continue
+            bounty=pilot_bounty(run,cid)
+            if bounty is None:continue
+            isk_hr=(bounty/seconds*3600) if seconds else 0
+            yield {
+                "run_id":run["id"],"character_id":cid,"anomaly":run["anomaly"],
+                "ship_key":ship_key(row["ship_type_id"],row["ship"]),
+                "ship_type_id":row["ship_type_id"],"ship":row["ship"],
+                "fit_label":row["fit_label"],"seconds":seconds,"bounty":bounty,"isk_hr":isk_hr,
+            }
+
+def aggregate_pilot_entries(entries,key_fn):
+    groups={}
+    for e in entries:
+        k=key_fn(e)
+        g=groups.setdefault(k,{"run_ids":set(),"character_ids":set(),"income":0.0,"seconds":0.0,"isk_hr_sum":0.0,"best_run":0.0,"best_isk_hr":0.0,"n":0})
+        bounty=money(e.get("bounty"));isk_hr=money(e.get("isk_hr"))
+        g["run_ids"].add(e.get("run_id"));g["character_ids"].add(e.get("character_id"))
+        g["income"]+=bounty;g["seconds"]+=money(e.get("seconds"));g["isk_hr_sum"]+=isk_hr
+        g["best_run"]=max(g["best_run"],bounty);g["best_isk_hr"]=max(g["best_isk_hr"],isk_hr);g["n"]+=1
+    out={}
+    for k,g in groups.items():
+        n=max(1,g["n"])
+        out[k]={
+            "runs":len(g["run_ids"]),"pilots":len(g["character_ids"]),
+            "income":g["income"],"seconds":g["seconds"],
+            "best_run":g["best_run"],"best_isk_hr":g["best_isk_hr"],
+            "avg_isk":g["income"]/n,"avg_duration":g["seconds"]/n,"avg_isk_hr":g["isk_hr_sum"]/n,
+        }
+    return out
+
+# ===== CORP SHARING ACCESS CONTROL =====
+# Sole cross-user read path in the app. Every function below is read-only
+# toward other users' data; the only writes are the viewer's own
+# corporation_id/corporation_checked_at (OWN_ROW_WRITES_ONLY).
+
+class CorpUnverified(Exception):
+    pass
+
+def _esi_fresh(last_esi_sync,now):
+    if not last_esi_sync:return False
+    try:return parse_iso(last_esi_sync)>=now-timedelta(hours=6)
+    except Exception:return False
+
+async def corp_viewer_corp(now):
+    """VIEWER_CORP: raises CorpUnverified if the viewer has no fresh
+    characters or the affiliation lookup fails; returns None if verified but
+    no live player-corp membership; else the viewer's exactly-one corp id."""
+    with db() as c:
+        rows=c.execute(f"SELECT character_id,connected_at,last_esi_sync FROM characters WHERE characters.user_id={user_id()} AND COALESCE(connected,1)=1").fetchall()
+        main=c.execute(f"SELECT primary_character_id FROM users WHERE id={user_id()}").fetchone()
+    fresh_rows=[r for r in rows if _esi_fresh(r["last_esi_sync"],now)]
+    fresh_ids=[r["character_id"] for r in fresh_rows]
+    if not fresh_ids:raise CorpUnverified()
+    try:
+        corp_by_cid=await fetch_affiliations(fresh_ids)
+    except Exception:
+        raise CorpUnverified()
+    if not any(cid in corp_by_cid for cid in fresh_ids):raise CorpUnverified()
+    checked=iso()
+    with db() as c:
+        for cid in fresh_ids:
+            if cid in corp_by_cid:
+                c.execute(f"UPDATE characters SET corporation_id=?,corporation_checked_at=? WHERE characters.user_id={user_id()} AND character_id=?",(corp_by_cid[cid],checked,cid))
+    main_cid=main["primary_character_id"] if main else None
+    if main_cid in corp_by_cid and is_player_corp(corp_by_cid[main_cid]):
+        return corp_by_cid[main_cid]
+    candidates=sorted((r for r in fresh_rows if r["character_id"]!=main_cid),key=lambda r:(r["connected_at"] or "",r["character_id"]))
+    for r in candidates:
+        cid=r["character_id"]
+        if cid in corp_by_cid and is_player_corp(corp_by_cid[cid]):
+            return corp_by_cid[cid]
+    return None
+
+def corp_load_runs(c,visible,now,days):
+    """EDIT 6: runs for every visible character's owner, loaded with a 1-day
+    grace buffer at the SQL level; pilot_run_entries applies the exact cutoff."""
+    owner_ids=sorted({v["user_id"] for v in visible})
+    if not owner_ids:return []
+    cutoff=now-timedelta(days=days+1)
+    placeholders=",".join("?"*len(owner_ids))
+    return c.execute(
+        f"SELECT id,user_id,anomaly,started_at,ended_at,paused_at,paused_seconds,participants_json,ships_json,bounty_split_json,combined_bounty,esi_synced_at,status "
+        f"FROM runs WHERE status='complete' AND ended_at IS NOT NULL AND ended_at>=? AND user_id IN ({placeholders})",
+        (iso(cutoff),*owner_ids),
+    ).fetchall()
+
+def corp_stats(visible,runs,*,days,now,fits_allowed):
+    """DATA_PER_VISIBLE_C + FIT_RULE: builds the whitelisted summary/pilots/
+    ships/ship_sites dicts. fit_label is nulled on every entry for a
+    character not in fits_allowed before any aggregation, so a denied fit
+    never reaches ships[]/ship_sites[] (which never carry fit_label at all)
+    or another pilot's fits[]."""
+    names_by_cid={v["character_id"]:v["name"] for v in visible}
+    visible_ids=set(names_by_cid)
+    real_cutoff=now-timedelta(days=days)
+    entries=list(pilot_run_entries(runs,names_by_cid,cutoff=real_cutoff,now=now,only_characters=visible_ids))
+    by_cid={cid:[] for cid in visible_ids}
+    for e in entries:
+        if e["character_id"] not in fits_allowed:
+            e["fit_label"]=None
+        by_cid.setdefault(e["character_id"],[]).append(e)
+
+    def _top(counts):
+        if not counts:return None
+        ranked=sorted(counts.values(),key=lambda g:(-g["n"],-(g["isk_hr_sum"]/g["n"] if g["n"] else 0),g["name"] or ""))
+        return ranked[0]["name"]
+
+    pilots=[]
+    for cid in visible_ids:
+        own=by_cid[cid]
+        sites=len({e["run_id"] for e in own})
+        seconds=sum(e["seconds"] for e in own)
+        bounty=sum(e["bounty"] for e in own)
+        avg_isk_hr=(sum(e["isk_hr"] for e in own)/len(own)) if own else 0.0
+        best_isk_hr=max((e["isk_hr"] for e in own),default=0.0)
+        site_counts={};ship_counts={}
+        for e in own:
+            sc=site_counts.setdefault(e["anomaly"],{"n":0,"isk_hr_sum":0.0,"name":e["anomaly"]})
+            sc["n"]+=1;sc["isk_hr_sum"]+=e["isk_hr"]
+            if e.get("ship_key"):
+                shc=ship_counts.setdefault(e["ship_key"],{"n":0,"isk_hr_sum":0.0,"name":e.get("ship") or e["ship_key"]})
+                shc["n"]+=1;shc["isk_hr_sum"]+=e["isk_hr"]
+        fits=[]
+        if cid in fits_allowed:
+            fit_entries=[e for e in own if e.get("fit_label")]
+            groups=aggregate_pilot_entries(fit_entries,lambda e:(e["ship_key"],e["fit_label"]))
+            ship_info={e["ship_key"]:(e.get("ship_type_id"),e.get("ship")) for e in fit_entries}
+            fits=sorted(
+                [{"ship_type_id":ship_info[k[0]][0],"ship":ship_info[k[0]][1],"fit_label":k[1],
+                  "sites":g["runs"],"avg_isk_hr":g["avg_isk_hr"]} for k,g in groups.items()],
+                key=lambda x:(-x["avg_isk_hr"],x["ship"] or "",x["fit_label"] or ""),
+            )
+        pilots.append({
+            "character_id":cid,"name":names_by_cid.get(cid),"sites":sites,"seconds":seconds,
+            "bounty":bounty,"avg_isk_hr":avg_isk_hr,"best_isk_hr":best_isk_hr,
+            "top_site":_top(site_counts),"top_ship":_top(ship_counts),"fits":fits,
+        })
+    pilots.sort(key=lambda p:(-p["avg_isk_hr"],p["name"] or ""))
+
+    ship_entries=[e for e in entries if e.get("ship_key")]
+    ship_name_by_key={e["ship_key"]:e["ship"] for e in ship_entries}
+    ship_type_by_key={e["ship_key"]:e.get("ship_type_id") for e in ship_entries}
+
+    ship_groups=aggregate_pilot_entries(ship_entries,lambda e:e["ship_key"])
+    ships=sorted(
+        [{"ship_type_id":ship_type_by_key.get(k),"ship":ship_name_by_key.get(k),
+          "pilots":g["pilots"],"runs":g["runs"],"avg_duration":g["avg_duration"],"avg_isk_hr":g["avg_isk_hr"]}
+         for k,g in ship_groups.items()],
+        key=lambda x:(-x["avg_isk_hr"],x["ship"] or ""),
+    )
+
+    site_groups=aggregate_pilot_entries(ship_entries,lambda e:(e["ship_key"],e["anomaly"]))
+    ship_sites=sorted(
+        [{"ship_type_id":ship_type_by_key.get(k[0]),"ship":ship_name_by_key.get(k[0]),"site":k[1],
+          "pilots":g["pilots"],"runs":g["runs"],"avg_duration":g["avg_duration"],"avg_isk_hr":g["avg_isk_hr"]}
+         for k,g in site_groups.items()],
+        key=lambda x:(-x["avg_isk_hr"],x["ship"] or "",x["site"] or ""),
+    )
+
+    all_run_ids={e["run_id"] for e in entries}
+    total_seconds=sum(e["seconds"] for e in entries)
+    total_bounty=sum(e["bounty"] for e in entries)
+    summary={
+        "pilots":len(pilots),"sites":len(all_run_ids),"seconds":total_seconds,
+        "bounty":total_bounty,"avg_isk_hr":(total_bounty/total_seconds*3600) if total_seconds else 0,
+    }
+    return summary,pilots,ships,ship_sites
+
+def CORP_RESPONSE(status,days,S=None,name=None,stats=None):
+    summary,pilots,ships,ship_sites=stats if stats is not None else ({"pilots":0,"sites":0,"seconds":0,"bounty":0,"avg_isk_hr":0},[],[],[])
+    return {
+        "status":status,"days":days,
+        "corporation_id":S if status=="ok" else None,
+        "corporation_name":name if status=="ok" else None,
+        "summary":summary,"pilots":pilots,"ships":ships,"ship_sites":ship_sites,
+    }
+
+@app.get("/api/corp")
+async def api_get_corp(days:int=30):
+    if not CORP_SHARING_ENABLED:raise HTTPException(404)
+    days=30 if days==30 else 7 if days==7 else 30
+    now=utcnow()
+    try:
+        S=await corp_viewer_corp(now)
+    except CorpUnverified:
+        return JSONResponse(CORP_RESPONSE("unverified",days))
+    if S is None:
+        return JSONResponse(CORP_RESPONSE("no_player_corp",days))
+    name=None
+    try:
+        name=(await esi_get(f"/corporations/{S}/")).get("name")
+    except Exception:
+        name=None
+    with db() as c:
+        candidates=c.execute("SELECT character_id,user_id,name,last_esi_sync FROM characters WHERE share_corp_stats=1 AND connected=1 AND corporation_id=?",(S,)).fetchall()
+    if not candidates:
+        return JSONResponse(CORP_RESPONSE("ok",days,S,name))
+    try:
+        corp_by_cid=await fetch_affiliations([cc["character_id"] for cc in candidates])
+    except Exception:
+        return JSONResponse(CORP_RESPONSE("unverified",days))
+    visible=[cc for cc in candidates if corp_by_cid.get(cc["character_id"])==S and _esi_fresh(cc["last_esi_sync"],now)]
+    if not visible:
+        return JSONResponse(CORP_RESPONSE("ok",days,S,name))
+    visible_ids=[v["character_id"] for v in visible]
+    placeholders=",".join("?"*len(visible_ids))
+    with db() as c:
+        recheck=c.execute(f"SELECT character_id,share_corp_fits,last_esi_sync FROM characters WHERE character_id IN ({placeholders}) AND share_corp_stats=1 AND connected=1",visible_ids).fetchall()
+        survivors={r["character_id"]:bool(r["share_corp_fits"]) for r in recheck if _esi_fresh(r["last_esi_sync"],now)}
+        survivor_ids=set(survivors)&set(visible_ids)
+        if not survivor_ids:
+            return JSONResponse(CORP_RESPONSE("ok",days,S,name))
+        final_visible=[v for v in visible if v["character_id"] in survivor_ids]
+        runs=corp_load_runs(c,final_visible,now,days)
+    fits_allowed={cid for cid,allowed in survivors.items() if allowed}
+    stats=corp_stats(final_visible,runs,days=days,now=now,fits_allowed=fits_allowed)
+    return JSONResponse(CORP_RESPONSE("ok",days,S,name,stats))
+
+@app.get("/api/corp-sharing")
+async def api_get_corp_sharing():
+    if not CORP_SHARING_ENABLED:raise HTTPException(404)
+    with db() as c:
+        rows=c.execute(f"SELECT character_id,name,COALESCE(share_corp_stats,0) AS share,COALESCE(share_corp_fits,0) AS share_fits,corporation_id,last_esi_sync,share_corp_changed_at FROM characters WHERE characters.user_id={user_id()} AND COALESCE(connected,1)=1").fetchall()
+    now=utcnow()
+    characters=[{
+        "character_id":r["character_id"],"name":r["name"],"share":bool(r["share"]),"share_fits":bool(r["share_fits"]),
+        "corporation_id":r["corporation_id"],"player_corp":is_player_corp(r["corporation_id"]) if r["corporation_id"] else None,
+        "sync_fresh":_esi_fresh(r["last_esi_sync"],now),"changed_at":r["share_corp_changed_at"],
+    } for r in rows]
+    return JSONResponse({"feature_enabled":True,"characters":characters})
+
+@app.post("/api/character/{cid}/corp-sharing")
+async def api_post_corp_sharing(cid:int,body:dict):
+    if not CORP_SHARING_ENABLED:raise HTTPException(404)
+    if not any(k in body for k in ("share","share_fits")):raise HTTPException(400,"Nothing to update.")
+    share=body.get("share");share_fits=body.get("share_fits")
+    if share is not None and not isinstance(share,bool):raise HTTPException(400,"share must be a boolean.")
+    if share_fits is not None and not isinstance(share_fits,bool):raise HTTPException(400,"share_fits must be a boolean.")
+    if share is False and share_fits is True:raise HTTPException(400,"Cannot enable fit sharing while disabling stats sharing.")
+    changed=iso()
+    with db() as c:
+        row=c.execute(f"SELECT character_id FROM characters WHERE characters.user_id={user_id()} AND character_id=? AND COALESCE(connected,1)=1",(cid,)).fetchone()
+        if not row:raise HTTPException(404,"Connected character not found.")
+        if share is True:
+            c.execute(f"UPDATE characters SET share_corp_fits=0,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=? AND COALESCE(share_corp_stats,0)<>1",(changed,cid))
+            c.execute(f"UPDATE characters SET share_corp_stats=1,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=?",(changed,cid))
+        elif share is False:
+            c.execute(f"UPDATE characters SET share_corp_stats=0,share_corp_fits=0,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=?",(changed,cid))
+        if share_fits is True:
+            got=c.execute(f"UPDATE characters SET share_corp_fits=1,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=? AND share_corp_stats=1 RETURNING character_id",(changed,cid)).fetchone()
+            if not got:raise HTTPException(400,"Enable stats sharing before fit sharing.")
+        elif share_fits is False:
+            c.execute(f"UPDATE characters SET share_corp_fits=0,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=?",(changed,cid))
+        final=c.execute(f"SELECT COALESCE(share_corp_stats,0) AS share,COALESCE(share_corp_fits,0) AS share_fits FROM characters WHERE characters.user_id={user_id()} AND character_id=?",(cid,)).fetchone()
+    if share is True and CORP_OPTIN_AFFILIATION:
+        try:
+            corp_by_cid=await fetch_affiliations([cid])
+            if cid in corp_by_cid:
+                with db() as c:
+                    c.execute(f"UPDATE characters SET corporation_id=?,corporation_checked_at=? WHERE characters.user_id={user_id()} AND character_id=?",(corp_by_cid[cid],iso(),cid))
+        except Exception:
+            pass
+    return JSONResponse({"ok":True,"character_id":cid,"share":bool(final["share"]),"share_fits":bool(final["share_fits"])})
+
+
 def cached_run_context(pids):
     with db() as c:
-        rows=c.execute(f"SELECT character_id,name,cache_system_name,cache_ship_name FROM characters WHERE characters.user_id={user_id()} AND character_id IN ({','.join('?'*len(pids))})",pids).fetchall() if pids else []
+        rows=c.execute(f"SELECT character_id,name,cache_system_name,cache_ship_name,cache_ship_type_id,remembered_fits_json FROM characters WHERE characters.user_id={user_id()} AND character_id IN ({','.join('?'*len(pids))})",pids).fetchall() if pids else []
+    by_cid={r["character_id"]:r for r in rows}
     systems=[r["cache_system_name"] for r in rows if r["cache_system_name"]]
     system=systems[0] if systems and all(x==systems[0] for x in systems) else (", ".join(sorted(set(systems))) if systems else None)
-    ships=[{"character":r["name"],"ship":r["cache_ship_name"]} for r in rows if r["cache_ship_name"]]
+    ships=[]
+    for pid in pids:
+        r=by_cid.get(pid)
+        ship_type_id=r["cache_ship_type_id"] if r else None
+        ship=r["cache_ship_name"] if r else None
+        fit_label=None;fit_eft=None
+        if r and r["remembered_fits_json"]:
+            try:fits=json.loads(r["remembered_fits_json"])
+            except Exception:fits={}
+            fit=fits.get(ship_key(ship_type_id,ship)) if isinstance(fits,dict) else None
+            if isinstance(fit,dict):
+                fit_label=fit.get("fit_label");fit_eft=fit.get("fit_eft")
+        ships.append({
+            "character_id":pid,"character":r["name"] if r else None,
+            "ship_type_id":ship_type_id,"ship":ship,"ship_source":"cache",
+            "fit_label":fit_label,"fit_eft":fit_eft,
+        })
     return system,ships
 
 def _overlap_seconds(a1,a2,b1,b2):
@@ -430,9 +1016,10 @@ def reconcile_bounties():
     with db() as c:
         runs=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} AND status='complete' AND ended_at IS NOT NULL ORDER BY started_at").fetchall()
         chars=[x["character_id"] for x in c.execute(f"SELECT character_id FROM characters WHERE characters.user_id={user_id()} ")]
-        c.execute(f"UPDATE runs SET combined_bounty=0 WHERE runs.user_id={user_id()} ")
+        c.execute(f"UPDATE runs SET combined_bounty=0,bounty_split_json=NULL WHERE runs.user_id={user_id()} ")
         latest_tick={}
         allocations={int(r["id"]):0.0 for r in runs}
+        splits={int(r["id"]):{} for r in runs}
         parsed_runs=[]
         for r in runs:
             try:
@@ -466,12 +1053,15 @@ def reconcile_bounties():
                 if total_sec<=0: continue
                 amount=money(tick["amount"])
                 for rid,sec in overlaps:
-                    allocations[rid]+=amount*(sec/total_sec)
+                    share=amount*(sec/total_sec)
+                    allocations[rid]+=share
+                    splits[rid][cid]=splits[rid].get(cid,0.0)+share
 
         now=utcnow()
         for r,rs,re,pids in parsed_runs:
             rid=int(r["id"])
-            c.execute(f"UPDATE runs SET combined_bounty=? WHERE runs.user_id={user_id()} AND id=?",(allocations.get(rid,0.0),rid))
+            split_json=json.dumps({str(cid):splits[rid].get(cid,0.0) for cid in pids}) if pids else None
+            c.execute(f"UPDATE runs SET combined_bounty=?,bounty_split_json=? WHERE runs.user_id={user_id()} AND id=?",(allocations.get(rid,0.0),split_json,rid))
             # A site remains visibly pending until every participant has a
             # bounty tick at/after site completion, or enough time has passed
             # that no additional tick should normally be expected.
@@ -493,7 +1083,9 @@ def enrich(r):
     d=dict(r); dur=effective_run_seconds(r)
     d["duration_seconds"]=dur; d["duration_label"]=f"{dur//60}m {dur%60:02d}s" if (dur or r["ended_at"]) else "0m 00s"
     d["isk_hr"]=money(d.get("combined_bounty"))/dur*3600 if dur else 0
-    d["participants"]=json.loads(d["participants_json"]); d["ships"]=json.loads(d["ships_json"]) if d.get("ships_json") else []
+    d["participants"]=json.loads(d["participants_json"])
+    d["ships"]=[{**{k:v for k,v in s.items() if k!="fit_eft"},"has_fit_eft":bool(s.get("fit_eft"))} for s in normalize_run_ships(d.get("ships_json"))]
+    d.pop("ships_json",None)
     d["is_paused"]=bool(d.get("paused_at"))
     d["escalation_sales"]=money(d.get("escalation_sale_value")) if d.get("escalation_status")=="Sold" else 0
     d["escalation_loot"]=money(d.get("escalation_sale_value")) if d.get("escalation_status")=="Ran Myself" else 0
@@ -707,7 +1299,7 @@ async def api_remove_character(cid:int):
         others=c.execute(f"SELECT character_id,name FROM characters WHERE characters.user_id={user_id()} AND character_id<>? AND COALESCE(connected,1)=1 ORDER BY connected_at",(cid,)).fetchall()
         if row["character_role"]=="main" and others:
             return JSONResponse({"ok":False,"error":"Set another connected character as Main before removing the current Main character.","requires_new_main":True,"alternatives":[dict(x) for x in others]},409)
-        c.execute(f"UPDATE characters SET connected=0,character_role='alt',access_token='',refresh_token='',expires_at=0 WHERE characters.user_id={user_id()} AND character_id=?",(cid,))
+        c.execute(f"UPDATE characters SET connected=0,character_role='alt',access_token='',refresh_token='',expires_at=0,share_corp_stats=0,share_corp_fits=0 WHERE characters.user_id={user_id()} AND character_id=?",(cid,))
     return JSONResponse({"ok":True,"character_id":cid})
 
 @app.get("/api/dashboard")
@@ -903,11 +1495,229 @@ async def api_save_bonus(rid:int,request:Request):
         return JSONResponse({"ok":False,"error":"Unable to save the run."},500)
 
 
+def _own_names_by_cid():
+    with db() as c:
+        rows=c.execute(f"SELECT character_id,name FROM characters WHERE characters.user_id={user_id()} ").fetchall()
+    return {r["character_id"]:r["name"] for r in rows}
+
 @app.get("/api/run/{rid}")
 async def api_get_run(rid:int):
     with db() as c:r=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} AND id=?",(rid,)).fetchone()
     if not r:return JSONResponse({"ok":False,"error":"Run not found."},404)
-    return JSONResponse({"ok":True,"run":enrich(r),"escalations":ESCALATIONS.get(r["anomaly"],[])})
+    run_dict=enrich(r)
+    pilots=pilot_match(r,_own_names_by_cid())
+    return JSONResponse({"ok":True,"run":run_dict,"pilots":pilots,"escalations":ESCALATIONS.get(r["anomaly"],[])})
+
+
+FIT_LABEL_MAX=80
+FIT_EFT_MAX=8000
+
+def _find_ship_entry(by_cid,legacy,names_by_cid,participants_set,cid):
+    """What counts as this pilot's existing ship entry: a v2 entry by
+    character_id, else a legacy entry matched by name, else (single-pilot,
+    single-legacy-entry run) the one legacy entry. Returns (entry_or_None,
+    legacy_index_or_None) so a caller can remove it from `legacy` by index
+    rather than by equality (two legacy entries can have identical content)."""
+    existing=by_cid.get(cid)
+    if existing is not None:return existing,None
+    nm=names_by_cid.get(cid)
+    if nm:
+        for i,e in enumerate(legacy):
+            if e.get("character")==nm:return e,i
+    if len(participants_set)==1 and len(legacy)==1:
+        return legacy[0],0
+    return None,None
+
+def _apply_ship_entry_update(by_cid,legacy,names_by_cid,participants_set,cid,mutate):
+    existing,legacy_idx=_find_ship_entry(by_cid,legacy,names_by_cid,participants_set,cid)
+    if legacy_idx is not None:legacy.pop(legacy_idx)
+    base=dict(existing) if existing else {"character_id":cid,"character":names_by_cid.get(cid),"ship_type_id":None,"ship":None,"ship_source":None,"fit_label":None,"fit_eft":None}
+    base["character_id"]=cid
+    if names_by_cid.get(cid):base["character"]=names_by_cid.get(cid)
+    mutate(base)
+    by_cid[cid]=base
+    return base
+
+@app.post("/api/run/{rid}/ships")
+async def api_override_ships(rid:int,request:Request):
+    with db() as c:run=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} AND id=?",(rid,)).fetchone()
+    if not run:return JSONResponse({"ok":False,"error":"Run not found."},404)
+    body=await request.json()
+    pilots_in=body.get("pilots")
+    if not isinstance(pilots_in,list) or not (1<=len(pilots_in)<=10):
+        return JSONResponse({"ok":False,"error":"Provide 1-10 pilots."},400)
+    try:participants=set(json.loads(run["participants_json"]))
+    except Exception:participants=set()
+
+    parsed=[]
+    for p in pilots_in:
+        if not isinstance(p,dict):return JSONResponse({"ok":False,"error":"Invalid pilot entry."},400)
+        try:cid=int(p.get("character_id"))
+        except Exception:return JSONResponse({"ok":False,"error":"Invalid character_id."},400)
+        if cid not in participants:return JSONResponse({"ok":False,"error":"Not a participant."},400)
+        entry={"character_id":cid}
+        if "ship_name" in p:
+            raw=p.get("ship_name")
+            if raw is not None and not isinstance(raw,str):return JSONResponse({"ok":False,"error":"Invalid ship_name."},400)
+            s=(raw or "").strip()
+            if not s:
+                entry["ship_name"]=None
+            else:
+                if len(s)>100 or _CONTROL_CHAR_RE.search(s) or _has_unwanted_chars(s):return JSONResponse({"ok":False,"error":"Invalid ship name."},400)
+                entry["ship_name"]=s
+        if "fit_label" in p:
+            raw=p.get("fit_label")
+            if raw is not None and not isinstance(raw,str):return JSONResponse({"ok":False,"error":"Invalid fit_label."},400)
+            s=_strip_unwanted_chars(_CONTROL_CHAR_RE.sub("",(raw or "").strip()))
+            if len(s)>FIT_LABEL_MAX:return JSONResponse({"ok":False,"error":"fit_label too long."},400)
+            entry["fit_label"]=s or None
+        if "fit_eft" in p:
+            raw=p.get("fit_eft")
+            if raw is not None and not isinstance(raw,str):return JSONResponse({"ok":False,"error":"Invalid fit_eft."},400)
+            s=(raw or "").strip()
+            if len(s)>FIT_EFT_MAX:return JSONResponse({"ok":False,"error":"fit_eft too long."},400)
+            entry["fit_eft"]=s or None
+        parsed.append(entry)
+
+    resolved={}
+    for entry in parsed:
+        if entry.get("ship_name"):
+            try:
+                tid,nm=await resolve_ship_name(entry["ship_name"])
+            except ShipNameError as e:
+                return JSONResponse({"ok":False,"error":e.message},e.status)
+            resolved[entry["character_id"]]=(tid,nm)
+
+    with db() as c:
+        row=c.execute(f"SELECT ships_json FROM runs WHERE runs.user_id={user_id()} AND id=?",(rid,)).fetchone()
+        if not row:return JSONResponse({"ok":False,"error":"Run not found."},404)
+        entries=normalize_run_ships(row["ships_json"])
+        by_cid={e["character_id"]:e for e in entries if e.get("character_id") is not None}
+        legacy=[e for e in entries if e.get("character_id") is None]
+        names_by_cid={cr["character_id"]:cr["name"] for cr in c.execute(f"SELECT character_id,name FROM characters WHERE characters.user_id={user_id()} ").fetchall()}
+
+        for entry in parsed:
+            cid=entry["character_id"]
+            def mutate(base,entry=entry):
+                changed_ship=False
+                if "ship_name" in entry:
+                    if entry["ship_name"] is None:
+                        if base.get("ship_type_id") or base.get("ship"):changed_ship=True
+                        base["ship_type_id"]=None;base["ship"]=None
+                    else:
+                        tid,nm=resolved[cid]
+                        base["ship_type_id"]=tid;base["ship"]=nm;changed_ship=True
+                if changed_ship:base["ship_source"]="manual"
+                if "fit_label" in entry:base["fit_label"]=entry["fit_label"]
+                if "fit_eft" in entry:base["fit_eft"]=entry["fit_eft"]
+            base=_apply_ship_entry_update(by_cid,legacy,names_by_cid,participants,cid,mutate)
+
+            if ("fit_label" in entry or "fit_eft" in entry) and (base.get("fit_label") or base.get("fit_eft")):
+                sk=ship_key(base.get("ship_type_id"),base.get("ship"))
+                if sk:
+                    fr=c.execute(f"SELECT remembered_fits_json FROM characters WHERE characters.user_id={user_id()} AND character_id=?",(cid,)).fetchone()
+                    try:fits=json.loads(fr["remembered_fits_json"]) if fr and fr["remembered_fits_json"] else {}
+                    except Exception:fits={}
+                    if not isinstance(fits,dict):fits={}
+                    fits.pop(sk,None)
+                    fits[sk]={"fit_label":base.get("fit_label"),"fit_eft":base.get("fit_eft")}
+                    if len(fits)>20:
+                        fits.pop(next(iter(fits)))
+                    c.execute(f"UPDATE characters SET remembered_fits_json=? WHERE characters.user_id={user_id()} AND character_id=?",(json.dumps(fits),cid))
+
+        new_entries=list(by_cid.values())+legacy
+        c.execute(f"UPDATE runs SET ships_json=? WHERE runs.user_id={user_id()} AND id=?",(json.dumps(new_entries),rid))
+        run=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} AND id=?",(rid,)).fetchone()
+        run_dict=enrich(run)
+        pilots=pilot_match(run,names_by_cid)
+    return JSONResponse({"ok":True,"run":run_dict,"pilots":pilots})
+
+
+@app.post("/api/run/{rid}/ships/detect")
+async def api_detect_ships(rid:int):
+    with db() as c:run=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} AND id=? AND status='active'",(rid,)).fetchone()
+    if not run:return JSONResponse({"ok":False,"error":"Active run not found."},404)
+    if not ESI_SHIP_DETECT:
+        return JSONResponse({"ok":True,"detected":False})
+
+    try:participants=json.loads(run["participants_json"])
+    except Exception:participants=[]
+    with db() as c:
+        valid_cids=[r["character_id"] for r in c.execute(f"SELECT character_id FROM characters WHERE characters.user_id={user_id()} AND character_id IN ({','.join('?'*len(participants))})",participants).fetchall()] if participants else []
+
+    async def detect_one(cid):
+        try:
+            crow=await row_char(cid)
+            if not crow:return cid,None
+            tok=await refresh(crow)
+            sh=await esi_get(f"/characters/{cid}/ship/",tok)
+            tid=sh.get("ship_type_id")
+            if not tid:return cid,None
+            nm=await type_name(tid)
+            return cid,(tid,nm)
+        except Exception:
+            return cid,None
+
+    try:
+        results=await asyncio.wait_for(asyncio.gather(*[detect_one(cid) for cid in valid_cids]),timeout=8)
+    except asyncio.TimeoutError:
+        results=[]
+
+    detected_any=False
+    with db() as c:
+        row=c.execute(f"SELECT ships_json,participants_json FROM runs WHERE runs.user_id={user_id()} AND id=? AND status='active'",(rid,)).fetchone()
+        if not row:return JSONResponse({"ok":False,"error":"Active run not found."},404)
+        entries=normalize_run_ships(row["ships_json"])
+        by_cid={e["character_id"]:e for e in entries if e.get("character_id") is not None}
+        legacy=[e for e in entries if e.get("character_id") is None]
+        char_rows=c.execute(f"SELECT character_id,name,remembered_fits_json FROM characters WHERE characters.user_id={user_id()} ").fetchall()
+        names_by_cid={cr["character_id"]:cr["name"] for cr in char_rows}
+        fits_by_cid={cr["character_id"]:cr["remembered_fits_json"] for cr in char_rows}
+        try:participants_set=set(json.loads(row["participants_json"]))
+        except Exception:participants_set=set()
+
+        for cid,result in results:
+            if result is None:continue
+            tid,nm=result
+            existing,_=_find_ship_entry(by_cid,legacy,names_by_cid,participants_set,cid)
+            if existing and existing.get("ship_source")=="manual":
+                continue
+            def mutate(base,tid=tid,nm=nm,cid=cid,fits_by_cid=fits_by_cid):
+                base["ship_type_id"]=tid;base["ship"]=nm;base["ship_source"]="esi"
+                if not base.get("fit_label") and not base.get("fit_eft"):
+                    try:fits=json.loads(fits_by_cid.get(cid) or "{}")
+                    except Exception:fits={}
+                    fit=fits.get(ship_key(tid,nm)) if isinstance(fits,dict) else None
+                    if isinstance(fit,dict):
+                        base["fit_label"]=fit.get("fit_label");base["fit_eft"]=fit.get("fit_eft")
+            _apply_ship_entry_update(by_cid,legacy,names_by_cid,participants_set,cid,mutate)
+            detected_any=True
+            c.execute(f"UPDATE characters SET cache_ship_type_id=?,cache_ship_name=? WHERE characters.user_id={user_id()} AND character_id=?",(tid,nm,cid))
+
+        new_entries=list(by_cid.values())+legacy
+        c.execute(f"UPDATE runs SET ships_json=? WHERE runs.user_id={user_id()} AND id=?",(json.dumps(new_entries),rid))
+    return JSONResponse({"ok":True,"detected":detected_any})
+
+
+@app.get("/api/ships/known")
+async def api_known_ships():
+    with db() as c:
+        run_rows=c.execute(f"SELECT ships_json FROM runs WHERE runs.user_id={user_id()} ").fetchall()
+        char_rows=c.execute(f"SELECT cache_ship_type_id,cache_ship_name FROM characters WHERE characters.user_id={user_id()} ").fetchall()
+    seen={}
+    for rr in run_rows:
+        for e in normalize_run_ships(rr["ships_json"]):
+            if e.get("ship_type_id") or e.get("ship"):
+                k=ship_key(e.get("ship_type_id"),e.get("ship"))
+                if k and k not in seen:
+                    seen[k]={"ship_type_id":e.get("ship_type_id"),"ship":e.get("ship")}
+    for cr in char_rows:
+        if cr["cache_ship_type_id"] or cr["cache_ship_name"]:
+            k=ship_key(cr["cache_ship_type_id"],cr["cache_ship_name"])
+            if k and k not in seen:
+                seen[k]={"ship_type_id":cr["cache_ship_type_id"],"ship":cr["cache_ship_name"]}
+    ships=sorted(seen.values(),key=lambda x:(x["ship"] or ""))[:200]
+    return JSONResponse({"ok":True,"ships":ships})
 
 @app.delete("/api/run/{rid}")
 async def api_delete_run(rid:int):
@@ -1010,6 +1820,42 @@ def progression_luck_stats(days=30):
         kind=(r["rare_spawn_type"] or "Other").strip();breakdown[kind if kind in breakdown else "Other"]+=1
     return {"days":days,"sites":sites,"escalations":{"total":len(escalations),"rate":(len(escalations)/sites*100 if sites else 0),"most_common":most_common},"rare_spawns":{"total":len(rare),"rate":(len(rare)/sites*100 if sites else 0),"breakdown":breakdown,"loot_value":sum(money(r["rare_spawn_value"]) for r in rare)}}
 
+def _ship_stats_runs(days,runs,names_by_cid):
+    """Fetches runs/characters once so progression_page can share them across
+    ship_performance/ship_site_performance/ship_coverage instead of each
+    re-querying and re-deriving pilot entries from scratch."""
+    days=30 if days==30 else 7 if days==7 else 30
+    now=utcnow();cutoff=now-timedelta(days=days)
+    if runs is None:
+        with db() as c:
+            runs=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} ").fetchall()
+    if names_by_cid is None:names_by_cid=_own_names_by_cid()
+    return runs,names_by_cid,cutoff,now
+
+def ship_performance(days=30,*,runs=None,names_by_cid=None):
+    runs,names_by_cid,cutoff,now=_ship_stats_runs(days,runs,names_by_cid)
+    entries=[e for e in pilot_run_entries(runs,names_by_cid,cutoff=cutoff,now=now) if e.get("ship_key")]
+    groups=aggregate_pilot_entries(entries,lambda e:(e["ship_key"],e.get("fit_label")))
+    ship_by_key={e["ship_key"]:e["ship"] for e in entries}
+    out=[{**g,"ship_key":k[0],"ship":ship_by_key.get(k[0]),"fit_label":k[1]} for k,g in groups.items()]
+    return sorted(out,key=lambda x:(-x["avg_isk_hr"],x["ship"] or ""))
+
+def ship_site_performance(days=30,*,runs=None,names_by_cid=None):
+    runs,names_by_cid,cutoff,now=_ship_stats_runs(days,runs,names_by_cid)
+    entries=[e for e in pilot_run_entries(runs,names_by_cid,cutoff=cutoff,now=now) if e.get("ship_key")]
+    groups=aggregate_pilot_entries(entries,lambda e:(e["ship_key"],e["anomaly"]))
+    ship_by_key={e["ship_key"]:e["ship"] for e in entries}
+    out=[{**g,"ship_key":k[0],"ship":ship_by_key.get(k[0]),"anomaly":k[1]} for k,g in groups.items()]
+    return sorted(out,key=lambda x:(-x["avg_isk_hr"],x["ship"] or "",x["anomaly"] or ""))
+
+def ship_coverage(days=30,*,runs=None,names_by_cid=None):
+    runs,names_by_cid,cutoff,now=_ship_stats_runs(days,runs,names_by_cid)
+    entries=list(pilot_run_entries(runs,names_by_cid,cutoff=cutoff,now=now))
+    all_entries=list(pilot_run_entries(runs,names_by_cid,cutoff=cutoff,now=now,include_pending=True))
+    with_ship=sum(1 for e in entries if e.get("ship_key"))
+    pending=len(all_entries)-len(entries)
+    return {"entries":len(entries),"with_ship":with_ship,"pending":pending}
+
 @app.get("/progression",response_class=HTMLResponse)
 async def progression_page(request:Request,days:int=30):
     days=30 if days==30 else 7 if days==7 else 30
@@ -1021,7 +1867,10 @@ async def progression_page(request:Request,days:int=30):
         except Exception:
             p={"total_sp":0,"queue":[],"changes":[],"captured_at":None,"has_snapshot":False}
         out.append({"id":x["character_id"],"name":x["name"],"role":x["character_role"] or "alt","portrait":f"https://images.evetech.net/characters/{x['character_id']}/portrait?size=128",**p})
-    boot={"page":"progression","characters":out,"luck_stats":progression_luck_stats(days),"site_performance":progression_site_performance(days),"version":APP_VERSION}
+    with db() as c:
+        ship_runs=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} ").fetchall()
+    ship_names_by_cid=_own_names_by_cid()
+    boot={"page":"progression","characters":out,"luck_stats":progression_luck_stats(days),"site_performance":progression_site_performance(days),"ship_performance":ship_performance(days,runs=ship_runs,names_by_cid=ship_names_by_cid),"ship_site_performance":ship_site_performance(days,runs=ship_runs,names_by_cid=ship_names_by_cid),"ship_coverage":ship_coverage(days,runs=ship_runs,names_by_cid=ship_names_by_cid),"version":APP_VERSION}
     return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"Progression"})
 
 @app.get("/history",response_class=HTMLResponse)
@@ -1061,6 +1910,12 @@ async def history(request:Request,days:int=7,run_page:int=1,session_page:int=1,a
     history_data={"days":days,"runs":analytics_runs if analytics else [enrich(r) for r in run_slice],"sessions":analytics_sessions if analytics else session_slice,"ess":analytics_ess if analytics else [dict(e) for e in ess[:100]],"analytics_runs":analytics_runs,"analytics_sessions":analytics_sessions,"analytics_ess":analytics_ess,"all_sessions":[dict(x) for x in alls],"chart_data":list(buckets.values()),"recent_escalations":recent_escalations,"run_page":run_page,"run_pages":run_pages,"run_total":run_total,"runs_per_page":runs_per_page,"session_page":session_page,"session_pages":session_pages,"session_total":session_total,"sessions_per_page":sessions_per_page,"summary":{"avg_duration_seconds":avg_duration,"total_bonus":total_bonus}}
     boot={"page":"history","history":history_data,"version":APP_VERSION}
     return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"History"})
+
+@app.get("/corp",response_class=HTMLResponse)
+async def corp_page(request:Request,days:int=30):
+    days=30 if days==30 else 7 if days==7 else 30
+    boot={"page":"corp","days":days,"feature_enabled":CORP_SHARING_ENABLED,"version":APP_VERSION}
+    return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"Corp"})
 
 @app.post("/ess/{eid}/assign")
 async def assign_ess(eid:int,session_id:str=Form(""),character_id:str=Form("")):

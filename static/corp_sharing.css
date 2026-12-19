@@ -1,0 +1,35 @@
+/* BATCH_5 (plan-spec-eve-ratting-ship-corp-sharing.yaml, F2_OPT_IN_UI).
+   New primitives this card introduces: .toggle-switch, .setting-row-error,
+   and the first :focus-visible rule in the app (ux-designer flagged no
+   precedent exists elsewhere; recommend retrofitting app-wide separately). */
+.corp-sharing-card{grid-column:1/-1}
+.consent-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:14px 0;border-bottom:1px solid rgba(32,115,149,.28)}
+.consent-summary small,.consent-summary b{display:block}
+.consent-summary small{color:#83a5b8;font-size:10px;text-transform:uppercase;letter-spacing:.5px}
+.consent-summary b{font-weight:500;font-size:12px;color:#cbdce5;margin-top:4px}
+.consent-details{padding:10px 0;border-bottom:1px solid rgba(32,115,149,.28)}
+.consent-details>summary{cursor:pointer;color:#18caff;font-size:12px;user-select:none}
+.consent-details>summary:focus-visible{outline:2px solid #18caff;outline-offset:2px}
+.consent-detail-row{display:grid;grid-template-columns:160px 1fr;gap:16px;padding:9px 3px;border-top:1px solid rgba(31,103,134,.22);font-size:11px}
+.consent-detail-row span{color:#83a5b8}
+.consent-detail-row b{color:#cbdce5;font-weight:400}
+.corp-share-rows{display:grid;gap:10px;padding-top:12px}
+.corp-share-row{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:10px;border:1px solid rgba(32,135,177,.34);background:rgba(3,18,29,.65);border-radius:4px}
+.corp-share-row img{width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0}
+.corp-share-identity{display:flex;align-items:center;gap:8px;min-width:160px;flex:1}
+.corp-share-identity b{color:#e9f7fd}
+.corp-share-controls{display:flex;flex-direction:column;gap:6px;margin-left:auto}
+.corp-share-controls .toggle-row{display:flex;align-items:center;gap:10px;justify-content:flex-end}
+.corp-share-controls .toggle-row.sub-toggle{padding-right:0;margin-right:8px;border-right:2px solid rgba(32,135,177,.34)}
+.corp-share-controls label{font-size:11px;color:#cbdce5}
+.corp-share-status{font-size:11px}
+.corp-share-saving{font-size:10px;color:#8baaba}
+.toggle-switch{position:relative;width:42px;height:22px;padding:0;border-radius:11px;border:1px solid rgba(32,147,192,.58);background:rgba(5,34,51,.87);cursor:pointer;flex-shrink:0;transition:background .15s,border-color .15s}
+.toggle-switch::after{content:"";position:absolute;top:1px;left:1px;width:18px;height:18px;border-radius:50%;background:#7598ac;transition:transform .15s,background .15s}
+.toggle-switch[aria-checked="true"]{background:linear-gradient(180deg,#087d59,#07543f);border-color:#17c98a}
+.toggle-switch[aria-checked="true"]::after{transform:translateX(20px);background:#fff}
+.toggle-switch:disabled{opacity:.5;cursor:not-allowed}
+.toggle-switch[aria-busy="true"]{pointer-events:none}
+.toggle-switch:focus-visible{outline:2px solid #18caff;outline-offset:2px}
+.setting-row-error{margin-top:6px;border:1px solid #795f21;background:#241d0d;padding:6px 9px;border-radius:4px;font-size:10px;color:#ffc04f}
+.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
