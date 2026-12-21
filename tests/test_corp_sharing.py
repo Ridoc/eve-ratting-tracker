@@ -891,6 +891,16 @@ OUTPUT_KEY_WHITELIST = {
     "ships.ship_type_id", "ships.ship", "ships.pilots", "ships.runs", "ships.avg_duration", "ships.avg_isk_hr",
     "ship_sites.ship_type_id", "ship_sites.ship", "ship_sites.site", "ship_sites.pilots", "ship_sites.runs",
     "ship_sites.avg_duration", "ship_sites.avg_isk_hr",
+    # BATCH_1 (plan-spec-stats-corp-wave-enhancements.yaml) DESIGN.CORP_FIT_SITE:
+    # pilots[].fits[] gains a nested site_breakdown list. fit_label must never
+    # appear inside it (SHARED_FILE_RULES.CORP_FIT_SITE / the FIT_RULE still
+    # holds), which is exactly why it is not in this whitelist.
+    "pilots.fits.site_breakdown",
+    "pilots.fits.site_breakdown.site", "pilots.fits.site_breakdown.runs",
+    "pilots.fits.site_breakdown.avg_duration", "pilots.fits.site_breakdown.avg_isk_hr",
+    # BATCH_4 (plan-spec-stats-corp-wave-enhancements.yaml) DESIGN.SITE_TIMES.corp: per-site
+    # median run durations. 'variant' must never appear, so it is deliberately absent here.
+    "site_times", "site_times.site", "site_times.runs", "site_times.pilots", "site_times.median_duration",
 }
 
 
@@ -917,6 +927,11 @@ def test_n16_output_key_whitelist_is_a_strict_subset(isolated, monkeypatch):
     assert authenticate(app, monkeypatch, a, 1001).status_code == 303
     assert authenticate(app, monkeypatch, v, 2002).status_code == 303
     opt_in(app, a, 1001, fits=True, corp_id=98000001)
+    # BATCH_1 (plan-spec-stats-corp-wave-enhancements.yaml) acceptance_check
+    # 10: a version=2 sharer must be covered by this whitelist test too, so
+    # pilots.fits.site_breakdown{,.site,.runs,.avg_duration,.avg_isk_hr}
+    # actually appear in a real response, not just sit unused in the set.
+    set_character(app, 1001, share_corp_fits_version=2)
     set_character(app, 2002, last_esi_sync=iso(now_utc() - timedelta(hours=1)))
 
     ended = now_utc() - timedelta(minutes=10)
@@ -931,13 +946,18 @@ def test_n16_output_key_whitelist_is_a_strict_subset(isolated, monkeypatch):
     r = get_corp(v)
     assert r.status_code == 200, r.text
     body = r.json()
-    for required in ("status", "days", "corporation_id", "corporation_name", "summary", "pilots", "ships", "ship_sites"):
+    for required in ("status", "days", "corporation_id", "corporation_name", "summary", "pilots", "ships", "ship_sites", "site_times"):
         assert required in body
     found = _recursive_keys(body)
     unexpected = {k for k in found if k not in OUTPUT_KEY_WHITELIST}
     assert not unexpected, f"unexpected keys in /api/corp body: {unexpected}"
     for forbidden in ("user_id", "notes", "system_name", "combined_bounty", "participants", "fit_eft", "variant"):
         assert forbidden not in r.text
+
+    pilot = next(p for p in body["pilots"] if p["character_id"] == 1001)
+    fit = next(f for f in pilot["fits"] if f["fit_label"] == "FIT-A-GILA")
+    assert fit["site_breakdown"] == [{"site": "Angel Haven", "runs": 1, "avg_duration": pytest.approx(600, rel=1e-3), "avg_isk_hr": pytest.approx(36_000_000, rel=1e-3)}]
+    assert "fit_label" not in json.dumps(fit["site_breakdown"][0])  # FIT_RULE still holds inside site_breakdown
 
 
 # ---------------------------------------------------------------------------
@@ -1446,3 +1466,243 @@ def test_fetch_affiliations_ignores_entries_for_ids_not_requested(isolated, monk
     # 2002 (stale main) must stay unresolved; only 2050's own (NPC) corp was requested/returned.
     assert body["status"] == "no_player_corp", body
     assert 2002 not in app._AFFILIATION_MEMO or app._AFFILIATION_MEMO[2002][0] is None
+
+
+# ---------------------------------------------------------------------------
+# TDD RED coverage for BATCH_1 of plan-spec-stats-corp-wave-enhancements.yaml:
+# DESIGN.CONSENT_V2 + DESIGN.CORP_FIT_SITE. None of share_corp_fits_version,
+# FIT_CONSENT_VERSION, the site_breakdown gate, or share_fits_sites in the
+# consent API exist yet -- every test below is expected to fail (missing
+# column/OperationalError, KeyError on a missing response field, or a plain
+# assertion mismatch against today's behaviour).
+# ---------------------------------------------------------------------------
+
+def test_site_breakdown_empty_for_version0_sharer_even_with_fit_label_shown(isolated, monkeypatch):
+    """acceptance_check 5: share_fits=1, version=0 (the pre-existing default
+    for any fit sharer who opted in before per-site results existed) ->
+    fits[].fit_label still shown, but fits[].site_breakdown == []."""
+    app = isolated
+    a, v = api_client(app), api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+    assert authenticate(app, monkeypatch, v, 2002).status_code == 303
+    opt_in(app, a, 1001, fits=True, corp_id=98000001)  # version defaults to 0
+    set_character(app, 2002, last_esi_sync=iso(now_utc() - timedelta(hours=1)))
+
+    ended = now_utc() - timedelta(minutes=10)
+    seed_run_for(app, 1, [1001], started_at=iso(ended - timedelta(minutes=10)), ended_at=iso(ended),
+                 ships_json=json.dumps([ship_entry(1001, "Gila", ship_type_id=17715, fit_label="FIT-A-GILA")]),
+                 bounty_split_json={"1001": 6_000_000}, combined_bounty=6_000_000)
+
+    fake = install_fake_esi(app, monkeypatch)
+    affiliation_route(fake, {1001: 98000001, 2002: 98000001})
+    corp_name_route(fake, 98000001, "Test Corp Alpha")
+
+    r = get_corp(v)
+    assert r.status_code == 200, r.text
+    fits = next(p for p in r.json()["pilots"] if p["character_id"] == 1001)["fits"]
+    assert len(fits) == 1
+    assert fits[0]["fit_label"] == "FIT-A-GILA"
+    assert fits[0]["site_breakdown"] == []
+
+
+def test_site_breakdown_rows_for_version2_sharer_across_two_sites(isolated, monkeypatch):
+    """acceptance_check 6: version=2 -> site_breakdown has one row per site
+    with correct runs/avg_duration/avg_isk_hr, sorted -avg_isk_hr."""
+    app = isolated
+    a, v = api_client(app), api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+    assert authenticate(app, monkeypatch, v, 2002).status_code == 303
+    opt_in(app, a, 1001, fits=True, corp_id=98000001)
+    set_character(app, 1001, share_corp_fits_version=2)
+    set_character(app, 2002, last_esi_sync=iso(now_utc() - timedelta(hours=1)))
+
+    ended1 = now_utc() - timedelta(minutes=10)
+    seed_run_for(app, 1, [1001], started_at=iso(ended1 - timedelta(minutes=10)), ended_at=iso(ended1),
+                 ships_json=json.dumps([ship_entry(1001, "Gila", ship_type_id=17715, fit_label="FIT-A-GILA")]),
+                 bounty_split_json={"1001": 6_000_000}, combined_bounty=6_000_000)
+    ended2 = now_utc() - timedelta(minutes=20)
+    with app.db() as c:
+        c.execute(
+            "INSERT INTO runs(user_id,anomaly,started_at,ended_at,participants_json,status,combined_bounty,"
+            "system_name,ships_json,bounty_split_json,esi_synced_at) VALUES(1,'Angel Hub',?,?,?,?,?,?,?,?,?)",
+            (iso(ended2 - timedelta(minutes=10)), iso(ended2), json.dumps([1001]), "complete", 12_000_000, "W-16DY",
+             json.dumps([ship_entry(1001, "Gila", ship_type_id=17715, fit_label="FIT-A-GILA")]),
+             json.dumps({"1001": 12_000_000}), iso(now_utc())),
+        )
+
+    fake = install_fake_esi(app, monkeypatch)
+    affiliation_route(fake, {1001: 98000001, 2002: 98000001})
+    corp_name_route(fake, 98000001, "Test Corp Alpha")
+
+    r = get_corp(v)
+    assert r.status_code == 200, r.text
+    fits = next(p for p in r.json()["pilots"] if p["character_id"] == 1001)["fits"]
+    assert len(fits) == 1
+    breakdown = fits[0]["site_breakdown"]
+    assert {row["site"] for row in breakdown} == {"Angel Haven", "Angel Hub"}
+    haven = next(row for row in breakdown if row["site"] == "Angel Haven")
+    assert haven["runs"] == 1
+    assert haven["avg_duration"] == pytest.approx(600, rel=1e-3)
+    assert haven["avg_isk_hr"] == pytest.approx(36_000_000, rel=1e-3)
+    hub = next(row for row in breakdown if row["site"] == "Angel Hub")
+    assert hub["runs"] == 1
+    assert hub["avg_isk_hr"] == pytest.approx(72_000_000, rel=1e-3)
+    # sorted -avg_isk_hr: Hub (72M) before Haven (36M).
+    assert [row["site"] for row in breakdown] == ["Angel Hub", "Angel Haven"]
+
+
+def test_fits_empty_when_share_fits_off_even_with_version2(isolated, monkeypatch):
+    """acceptance_check 7: share_fits=0 -> fits == [] (as today), regardless
+    of a stray version=2 value."""
+    app = isolated
+    a, v = api_client(app), api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+    assert authenticate(app, monkeypatch, v, 2002).status_code == 303
+    opt_in(app, a, 1001, fits=False, corp_id=98000001)
+    set_character(app, 1001, share_corp_fits_version=2)
+    set_character(app, 2002, last_esi_sync=iso(now_utc() - timedelta(hours=1)))
+
+    ended = now_utc() - timedelta(minutes=10)
+    seed_run_for(app, 1, [1001], started_at=iso(ended - timedelta(minutes=10)), ended_at=iso(ended),
+                 ships_json=json.dumps([ship_entry(1001, "Gila", ship_type_id=17715, fit_label="FIT-A-GILA")]),
+                 bounty_split_json={"1001": 6_000_000}, combined_bounty=6_000_000)
+
+    fake = install_fake_esi(app, monkeypatch)
+    affiliation_route(fake, {1001: 98000001, 2002: 98000001})
+    corp_name_route(fake, 98000001, "Test Corp Alpha")
+
+    r = get_corp(v)
+    assert r.status_code == 200, r.text
+    pilot = next(p for p in r.json()["pilots"] if p["character_id"] == 1001)
+    assert pilot["fits"] == []
+
+
+def test_site_breakdown_recheck_honours_version_revoked_mid_request(isolated, monkeypatch):
+    """acceptance_check 8, pattern N25 (test_corp_sharing.py:1213-1250): the
+    version is dropped back to 0 while the affiliation HTTP call for A is in
+    flight -> the CONSENT_RECHECK must re-read it and produce no
+    site_breakdown data for that pilot's fits."""
+    app = isolated
+    a, v = api_client(app), api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+    assert authenticate(app, monkeypatch, v, 2002).status_code == 303
+    opt_in(app, a, 1001, fits=True, corp_id=98000001)
+    set_character(app, 1001, share_corp_fits_version=2)
+    set_character(app, 2002, last_esi_sync=iso(now_utc() - timedelta(hours=1)))
+
+    ended = now_utc() - timedelta(minutes=10)
+    seed_run_for(app, 1, [1001], started_at=iso(ended - timedelta(minutes=10)), ended_at=iso(ended),
+                 ships_json=json.dumps([ship_entry(1001, "Gila", ship_type_id=17715, fit_label="FIT-A-GILA")]),
+                 bounty_split_json={"1001": 6_000_000}, combined_bounty=6_000_000)
+
+    saw_a = {"value": False}
+
+    def affiliation_handler(method, url, body):
+        ids = body or []
+        if 1001 in ids:
+            saw_a["value"] = True
+            with app.db() as c:
+                c.execute("UPDATE characters SET share_corp_fits_version=0 WHERE character_id=1001")
+        out = []
+        for cid in ids:
+            corp = {1001: 98000001, 2002: 98000001}.get(cid)
+            if corp is not None:
+                out.append({"character_id": cid, "corporation_id": corp})
+        return FakeESIResponse(200, out)
+
+    fake = install_fake_esi(app, monkeypatch)
+    fake.on("/characters/affiliation", affiliation_handler)
+    corp_name_route(fake, 98000001, "Test Corp Alpha")
+
+    r = get_corp(v)
+    assert r.status_code == 200, r.text
+    assert saw_a["value"] is True
+    pilot = next(p for p in r.json()["pilots"] if p["character_id"] == 1001)
+    fit = next(f for f in pilot["fits"] if f["fit_label"] == "FIT-A-GILA")
+    assert fit["site_breakdown"] == []
+
+
+def test_corp_sharing_post_share_fits_true_sets_version2_and_response_flag(isolated, monkeypatch):
+    """acceptance_check 9: POST {share_fits:true} -> DB share_corp_fits_version
+    == FIT_CONSENT_VERSION (2) and the response carries share_fits_sites=true;
+    GET /api/corp-sharing's share_fits_sites for that character matches the DB."""
+    app = isolated
+    a = api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+    assert corp_sharing_post(a, 1001, share=True).status_code == 200
+
+    r = corp_sharing_post(a, 1001, share_fits=True)
+    assert r.status_code == 200, r.text
+    assert r.json()["share_fits_sites"] is True
+
+    row = get_character(app, 1001)
+    assert int(row["share_corp_fits_version"] or 0) == 2
+
+    listing = a.get("/api/corp-sharing")
+    assert listing.status_code == 200, listing.text
+    entry = next(c for c in listing.json()["characters"] if c["character_id"] == 1001)
+    assert entry["share_fits_sites"] is True
+
+
+# ---------------------------------------------------------------------------
+# BATCH_4 (plan-spec-stats-corp-wave-enhancements.yaml) DESIGN.SITE_TIMES.corp:
+# /api/corp site_times = per site, one seconds value per DISTINCT run.
+# ---------------------------------------------------------------------------
+
+def test_corp_site_times_counts_distinct_runs_median_and_pilots_without_variant(isolated, monkeypatch):
+    app = isolated
+    a, v = api_client(app), api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303  # user 1
+    assert authenticate(app, monkeypatch, v, 2002).status_code == 303  # user 2
+    opt_in(app, a, 1001, corp_id=98000001)
+    opt_in(app, v, 2002, corp_id=98000001)
+
+    def seed(uid, participants, seconds, split, minutes_ago):
+        ended = now_utc() - timedelta(minutes=minutes_ago)
+        return seed_run_for(app, uid, participants, started_at=iso(ended - timedelta(seconds=seconds)),
+                            ended_at=iso(ended), bounty_split_json=split, combined_bounty=sum(split.values()))
+
+    ids = [
+        seed(1, [1001], 600, {"1001": 5_000_000}, 60),
+        seed(2, [2002], 1000, {"2002": 5_000_000}, 50),
+        seed(1, [1001, 2002], 700, {"1001": 3_000_000, "2002": 3_000_000}, 40),  # shared run: ONE value
+    ]
+    with app.db() as c:
+        for rid in ids:
+            c.execute("UPDATE runs SET variant=? WHERE id=?", ("Rock Haven · Pirate Gate", rid))
+
+    fake = install_fake_esi(app, monkeypatch)
+    affiliation_route(fake, {1001: 98000001, 2002: 98000001})
+    corp_name_route(fake, 98000001, "Test Corp Alpha")
+
+    r = get_corp(v)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "ok"
+    rows = [x for x in body["site_times"] if x["site"] == "Angel Haven"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["runs"] == 3  # distinct runs, not 4 pilot entries
+    assert row["pilots"] == 2
+    assert row["median_duration"] == pytest.approx(700, abs=2)
+    assert set(row) == {"site", "runs", "pilots", "median_duration"}
+    assert "variant" not in r.text and "Rock Haven" not in r.text
+    # corp_load_runs is deliberately not widened to the variant column
+    import inspect
+    assert "variant" not in inspect.getsource(app.corp_load_runs)
+
+
+def test_corp_site_times_defaults_to_empty_list_when_no_runs(isolated, monkeypatch):
+    app = isolated
+    a, v = api_client(app), api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+    assert authenticate(app, monkeypatch, v, 2002).status_code == 303
+    opt_in(app, a, 1001, corp_id=98000001)
+    set_character(app, 2002, last_esi_sync=iso(now_utc() - timedelta(hours=1)))
+    fake = install_fake_esi(app, monkeypatch)
+    affiliation_route(fake, {1001: 98000001, 2002: 98000001})
+    corp_name_route(fake, 98000001, "Test Corp Alpha")
+    r = get_corp(v)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "ok"
+    assert r.json()["site_times"] == []

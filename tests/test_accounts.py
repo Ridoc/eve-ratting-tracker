@@ -103,8 +103,19 @@ def test_cross_user_all_resource_boundaries_and_empty_account(isolated, monkeypa
     assert b.post("/api/preferences/favorite-site",json={"anomaly":"Angel Haven","favorite":True,"user_id":1}).status_code==200
     assert b.get("/api/dashboard").json()["favorite_sites"]==["Angel Haven"]
     assert a.get("/api/dashboard").json()["favorite_sites"]==["Angel Hub"]
-    for path in ("/", "/history?analytics=1", "/dashboard", "/progression", "/progression?view=characters", "/?view=settings", "/corp"):
+    # BATCH_1 (plan-spec-stats-corp-wave-enhancements.yaml): /statistics is a
+    # new page route and must be walked here too (acceptance_check 3 / R18).
+    for path in ("/", "/history?analytics=1", "/dashboard", "/progression", "/progression?view=characters", "/?view=settings", "/corp", "/statistics"):
         r=b.get(path);assert "PRIVATE-A" not in r.text and "PRIVATE-SESSION-A" not in r.text and "Pilot 1001" not in r.text
+    # acceptance_check 3: /statistics must actually exist and boot for an
+    # owner -- proven here so the anonymous check below is not just "the
+    # route doesn't exist", which the auth middleware would make pass
+    # vacuously with zero BATCH_1 code written.
+    assert "__BOOTSTRAP__" in a.get("/statistics").text
+    anon=client(app)
+    r=anon.get("/statistics")
+    assert r.status_code==200, r.text
+    assert "__BOOTSTRAP__" not in r.text
     for method,path,payload in [
         ("GET",f"/api/run/{rid}",None), ("DELETE",f"/api/run/{rid}",None),
         ("POST",f"/api/run/{rid}/bonus",{"notes":"stolen","user_id":1}),

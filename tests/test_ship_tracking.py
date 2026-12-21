@@ -9,6 +9,7 @@ import asyncio
 import importlib
 import json
 import os
+import re
 import threading
 import time
 from datetime import timedelta
@@ -1184,3 +1185,530 @@ def test_known_ships_api_returns_distinct_own_ships_sorted_by_name(isolated, mon
     names = [s["ship"] for s in ships]
     assert "Praxis" in names and "Gila" in names
     assert names == sorted(names)
+
+
+# ---------------------------------------------------------------------------
+# TDD RED coverage for BATCH_1 of plan-spec-stats-corp-wave-enhancements.yaml:
+# DESIGN.OWN_FIT_SITE (fit_site_performance) and DESIGN.STATISTICS_ROUTE
+# (new GET /statistics page). Neither app.fit_site_performance nor the
+# /statistics route exists yet -- every test below is expected to fail
+# (AttributeError for the missing function, or 404/missing-boot-key for the
+# missing route).
+# ---------------------------------------------------------------------------
+
+def boot_json(r):
+    assert r.status_code == 200, r.text
+    m = re.search(r"window\.__BOOTSTRAP__=(.*?);</script>", r.text, re.S)
+    assert m, "no __BOOTSTRAP__ found in response body"
+    return json.loads(m[1])
+
+
+def seed_run_v2_for_user(app, uid, *, participants, started_at, ended_at, status="complete",
+                          ships_json="[]", combined_bounty=0, bounty_split_json=None,
+                          esi_synced_at=None, anomaly="Angel Haven"):
+    """Like seed_run_v2, but for an arbitrary user_id -- needed to prove a
+    cross-user run never appears in fit_site_performance (acceptance_check 1)."""
+    pjson = participants if isinstance(participants, str) else json.dumps(participants)
+    with app.db() as c:
+        if app.USE_POSTGRES:
+            c.execute("INSERT INTO users(id,created_at) VALUES(?,?) ON CONFLICT(id) DO NOTHING", (uid, int(time.time())))
+        else:
+            c.execute("INSERT OR IGNORE INTO users(id,created_at) VALUES(?,?)", (uid, int(time.time())))
+    sql = (
+        "INSERT INTO runs(user_id,anomaly,started_at,ended_at,participants_json,status,combined_bounty,"
+        "system_name,ships_json,bounty_split_json,esi_synced_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+    )
+    args = (uid, anomaly, started_at, ended_at, pjson, status, combined_bounty, "W-16DY", ships_json, bounty_split_json, esi_synced_at)
+    with app.db() as c:
+        if app.USE_POSTGRES:
+            return c.execute(sql + " RETURNING id", args).fetchone()["id"]
+        return c.execute(sql, args).lastrowid
+
+
+def gila_fit_a_ships_json():
+    return json.dumps([{"character_id": 1001, "character": "Pilot 1001", "ship_type_id": 17715,
+                         "ship": "Gila", "ship_source": "manual", "fit_label": "FIT-A", "fit_eft": None}])
+
+
+def praxis_no_fit_ships_json():
+    return json.dumps([{"character_id": 1001, "character": "Pilot 1001", "ship_type_id": 47466,
+                         "ship": "Praxis", "ship_source": "manual", "fit_label": None, "fit_eft": None}])
+
+
+def test_fit_site_performance_groups_own_ship_fit_site_and_excludes_others(isolated, monkeypatch):
+    app = isolated
+    a = api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+
+    now = app.utcnow()
+
+    def window(seconds_ago_start, duration):
+        ended = now - timedelta(seconds=seconds_ago_start)
+        started = ended - timedelta(seconds=duration)
+        return app.iso(started), app.iso(ended)
+
+    # Own Gila "FIT-A": 2x Angel Haven (60M/hr, 120M/hr -> mean 90M/hr) + 1x Angel Hub (90M/hr).
+    s1, e1 = window(4800, 600)
+    seed_run_v2(app, participants=[1001], started_at=s1, ended_at=e1, status="complete",
+                ships_json=gila_fit_a_ships_json(), combined_bounty=10_000_000,
+                bounty_split_json=json.dumps({"1001": 10_000_000}), esi_synced_at=app.iso(now),
+                anomaly="Angel Haven")
+    s2, e2 = window(3600, 600)
+    seed_run_v2(app, participants=[1001], started_at=s2, ended_at=e2, status="complete",
+                ships_json=gila_fit_a_ships_json(), combined_bounty=20_000_000,
+                bounty_split_json=json.dumps({"1001": 20_000_000}), esi_synced_at=app.iso(now),
+                anomaly="Angel Haven")
+    s3, e3 = window(2400, 600)
+    seed_run_v2(app, participants=[1001], started_at=s3, ended_at=e3, status="complete",
+                ships_json=gila_fit_a_ships_json(), combined_bounty=15_000_000,
+                bounty_split_json=json.dumps({"1001": 15_000_000}), esi_synced_at=app.iso(now),
+                anomaly="Angel Hub")
+
+    # Own Praxis, no fit label: 1x Angel Haven.
+    s4, e4 = window(1800, 600)
+    seed_run_v2(app, participants=[1001], started_at=s4, ended_at=e4, status="complete",
+                ships_json=praxis_no_fit_ships_json(), combined_bounty=12_000_000,
+                bounty_split_json=json.dumps({"1001": 12_000_000}), esi_synced_at=app.iso(now),
+                anomaly="Angel Haven")
+
+    # ESI-pending run -> excluded entirely, even though it is huge.
+    s5, e5 = window(1200, 600)
+    seed_run_v2(app, participants=[1001], started_at=s5, ended_at=e5, status="complete",
+                ships_json=gila_fit_a_ships_json(), combined_bounty=999_000_000,
+                bounty_split_json=json.dumps({"1001": 999_000_000}), esi_synced_at=None,
+                anomaly="Angel Haven")
+
+    # Another user's run -> must never appear, even with a distinctive bounty.
+    seed_run_v2_for_user(app, 2, participants=[1001], started_at=window(600, 600)[0],
+                          ended_at=window(600, 600)[1], status="complete",
+                          ships_json=gila_fit_a_ships_json(), combined_bounty=777_000_000,
+                          bounty_split_json=json.dumps({"1001": 777_000_000}), esi_synced_at=app.iso(now),
+                          anomaly="Angel Haven")
+
+    context = app.account_context.set(1)
+    try:
+        rows = app.fit_site_performance(30)
+    finally:
+        app.account_context.reset(context)
+
+    assert len(rows) == 3
+
+    haven_fit_a = next(r for r in rows if r["ship"] == "Gila" and r["fit_label"] == "FIT-A" and r["anomaly"] == "Angel Haven")
+    assert haven_fit_a["runs"] == 2
+    assert haven_fit_a["avg_isk_hr"] == pytest.approx(90_000_000, rel=1e-6)
+
+    hub_fit_a = next(r for r in rows if r["ship"] == "Gila" and r["fit_label"] == "FIT-A" and r["anomaly"] == "Angel Hub")
+    assert hub_fit_a["runs"] == 1
+    assert hub_fit_a["avg_isk_hr"] == pytest.approx(90_000_000, rel=1e-6)
+
+    praxis_row = next(r for r in rows if r["ship"] == "Praxis" and r["anomaly"] == "Angel Haven")
+    assert praxis_row["runs"] == 1
+    assert praxis_row["fit_label"] is None
+
+    dumped = json.dumps(rows)
+    assert "999000000" not in dumped  # the ESI-pending run never contributes
+    assert "777000000" not in dumped  # another user's run never appears
+
+
+# ---------------------------------------------------------------------------
+# DESIGN.STATISTICS_ROUTE: GET /statistics boot shape, days clamp and the
+# corp_feature_enabled flag. The route does not exist yet -> 404 today.
+# ---------------------------------------------------------------------------
+
+def test_statistics_page_boot_contract_and_days_clamp(isolated, monkeypatch):
+    app = isolated
+    a = api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+
+    now = app.utcnow()
+    ended = app.iso(now - timedelta(minutes=10))
+    started = app.iso(now - timedelta(minutes=20))
+    seed_run_v2(app, participants=[1001], started_at=started, ended_at=ended, status="complete",
+                ships_json=gila_fit_a_ships_json(), combined_bounty=10_000_000,
+                bounty_split_json=json.dumps({"1001": 10_000_000}), esi_synced_at=app.iso(now),
+                anomaly="Angel Haven")
+
+    context = app.account_context.set(1)
+    try:
+        expected_rows = app.fit_site_performance(30)
+    finally:
+        app.account_context.reset(context)
+
+    boot = boot_json(a.get("/statistics?days=30"))
+    assert boot["page"] == "statistics"
+    assert boot["days"] == 30
+    assert boot["fit_site_performance"] == expected_rows
+    assert boot["own_character_ids"] == [1001]
+    assert boot["corp_feature_enabled"] is True
+
+    # days=99 is not a valid choice (only 7/30) -> normalized to 30.
+    boot99 = boot_json(a.get("/statistics?days=99"))
+    assert boot99["days"] == 30
+
+
+def test_statistics_page_corp_feature_disabled_via_env(isolated, monkeypatch, tmp_path):
+    app = reload_app_with_env(monkeypatch, tmp_path, {"CORP_SHARING_ENABLED": "0"})
+    a = api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+
+    boot = boot_json(a.get("/statistics"))
+    assert boot["corp_feature_enabled"] is False
+
+
+# ---------------------------------------------------------------------------
+# DESIGN.STATISTICS_ROUTE.private: no session -> the auth middleware returns
+# the login page before the route runs; no __BOOTSTRAP__, no leaked data.
+# ---------------------------------------------------------------------------
+
+def test_statistics_page_without_session_returns_login_page(isolated, monkeypatch):
+    app = isolated
+    a, anon = api_client(app), api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+    # Prove the route actually exists and boots first -- otherwise the
+    # "no __BOOTSTRAP__" assertion below would also be true of a codebase
+    # where /statistics was never implemented, and this test would pass
+    # with zero BATCH_1 route code written (the auth middleware shortcuts
+    # unauthenticated requests to the login page before routing even runs).
+    assert "__BOOTSTRAP__" in a.get("/statistics").text
+
+    r = anon.get("/statistics")
+    assert r.status_code == 200, r.text
+    assert "__BOOTSTRAP__" not in r.text
+    assert "Log in with EVE Online" in r.text
+
+
+# ---------------------------------------------------------------------------
+# DESIGN.OWN_FIT_SITE.boot: fit_site_performance is ONLY in the /statistics
+# boot; /progression's boot keeps its existing keys and gains none.
+# ---------------------------------------------------------------------------
+
+def test_progression_boot_unchanged_no_fit_site_performance_key(isolated, monkeypatch):
+    app = isolated
+    a = api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+    seed_run_v2(app, participants=[1001], started_at="2026-09-05T12:00:00+00:00",
+                ended_at="2026-09-05T12:10:00+00:00", status="complete",
+                ships_json=gila_fit_a_ships_json(), combined_bounty=10_000_000,
+                bounty_split_json=json.dumps({"1001": 10_000_000}), esi_synced_at="2026-09-05T12:10:00+00:00")
+
+    boot = boot_json(a.get("/progression"))
+    assert "fit_site_performance" not in boot
+    for key in ("page", "characters", "luck_stats", "site_performance", "ship_performance",
+                "ship_site_performance", "ship_coverage", "version"):
+        assert key in boot
+
+
+# ===========================================================================
+# BATCH_3: SITE_LINES on the Dashboard chart
+# session_performance() rows have no "site_breakdown" key yet -- every test
+# below is expected to fail (KeyError on row["site_breakdown"]) against the
+# current app.py.
+# ===========================================================================
+
+def seed_session(app, *, started_at, ended_at, loot_value=0, salvage_value=0):
+    with app.db() as c:
+        if app.USE_POSTGRES:
+            return c.execute(
+                "INSERT INTO sessions(user_id,started_at,ended_at,status,loot_value,salvage_value) "
+                "VALUES(1,?,?,'complete',?,?) RETURNING id",
+                (started_at, ended_at, loot_value, salvage_value),
+            ).fetchone()["id"]
+        return c.execute(
+            "INSERT INTO sessions(user_id,started_at,ended_at,status,loot_value,salvage_value) "
+            "VALUES(1,?,?,'complete',?,?)",
+            (started_at, ended_at, loot_value, salvage_value),
+        ).lastrowid
+
+
+def seed_session_run(app, session_id, *, anomaly, started_at, ended_at, participants, combined_bounty):
+    pjson = json.dumps(participants)
+    sql = (
+        "INSERT INTO runs(user_id,anomaly,started_at,ended_at,participants_json,status,combined_bounty,"
+        "system_name,ships_json,session_id) VALUES(1,?,?,?,?,'complete',?,?,?,?)"
+    )
+    args = (anomaly, started_at, ended_at, pjson, combined_bounty, "W-16DY", "[]", session_id)
+    with app.db() as c:
+        if app.USE_POSTGRES:
+            return c.execute(sql + " RETURNING id", args).fetchone()["id"]
+        return c.execute(sql, args).lastrowid
+
+
+def seed_session_ess(app, session_id, *, entry_id, character_id, date, amount):
+    with app.db() as c:
+        c.execute(
+            "INSERT INTO ess_events(user_id,entry_id,character_id,date,amount,session_id) VALUES(1,?,?,?,?,?)",
+            (entry_id, character_id, date, amount, session_id),
+        )
+
+
+def session_performance_row(app, sid):
+    context = app.account_context.set(1)
+    try:
+        perf = app.session_performance()
+    finally:
+        app.account_context.reset(context)
+    return next(r for r in perf["rows"] if r["id"] == sid)
+
+
+def test_session_performance_site_breakdown_splits_bounty_ess_and_rate_per_anomaly(isolated, monkeypatch):
+    app = isolated
+    a = api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+
+    now = app.utcnow()
+    t0 = app.iso(now - timedelta(minutes=30))
+    t10 = app.iso(now - timedelta(minutes=20))
+    t20 = app.iso(now - timedelta(minutes=10))
+    t30 = app.iso(now)
+    sid = seed_session(app, started_at=t0, ended_at=t30)
+    # Angel Haven: 2 runs, 20M bounty total, 1200s total.
+    seed_session_run(app, sid, anomaly="Angel Haven", started_at=t0,
+                      ended_at=t10, participants=[1001], combined_bounty=12_000_000)
+    seed_session_run(app, sid, anomaly="Angel Haven", started_at=t10,
+                      ended_at=t20, participants=[1001], combined_bounty=8_000_000)
+    # Angel Hub: 1 run, 10M bounty, 600s.
+    seed_session_run(app, sid, anomaly="Angel Hub", started_at=t20,
+                      ended_at=t30, participants=[1001], combined_bounty=10_000_000)
+    # Session-level ESS total: 3M, matched to the session (not a per-run split).
+    seed_session_ess(app, sid, entry_id=5001, character_id=1001, date=t30, amount=3_000_000)
+
+    row = session_performance_row(app, sid)
+    by_site = {s["anomaly"]: s for s in row["site_breakdown"]}
+    assert set(by_site) == {"Angel Haven", "Angel Hub"}
+
+    haven = by_site["Angel Haven"]
+    assert haven["runs"] == 2
+    assert haven["seconds"] == 1200
+    assert haven["bounty"] == pytest.approx(20_000_000, rel=1e-6)
+    assert haven["ess"] == pytest.approx(2_000_000, rel=1e-6)  # site's 20/30 share of the 3M session ESS
+    assert haven["ratting_isk"] == pytest.approx(22_000_000, rel=1e-6)
+    assert haven["ratting_isk_hr"] == pytest.approx(22_000_000 / 1200 * 3600, rel=1e-6)
+
+    hub = by_site["Angel Hub"]
+    assert hub["runs"] == 1
+    assert hub["seconds"] == 600
+    assert hub["bounty"] == pytest.approx(10_000_000, rel=1e-6)
+    assert hub["ess"] == pytest.approx(1_000_000, rel=1e-6)  # site's 10/30 share of the 3M session ESS
+    assert hub["ratting_isk"] == pytest.approx(11_000_000, rel=1e-6)
+    assert hub["ratting_isk_hr"] == pytest.approx(11_000_000 / 600 * 3600, rel=1e-6)
+
+    # Sum of site ratting_isk reconstructs the session's own ratting_isk.
+    assert sum(s["ratting_isk"] for s in row["site_breakdown"]) == pytest.approx(row["ratting_isk"], abs=1)
+
+    # Sort order: most runs first, ties broken alphabetically by anomaly name.
+    assert [s["anomaly"] for s in row["site_breakdown"]] == ["Angel Haven", "Angel Hub"]
+
+
+def test_session_performance_site_breakdown_zero_bounty_session_has_zero_ess_no_division_error(isolated, monkeypatch):
+    app = isolated
+    a = api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+
+    now = app.utcnow()
+    t0 = app.iso(now - timedelta(minutes=10))
+    t10 = app.iso(now)
+    sid = seed_session(app, started_at=t0, ended_at=t10)
+    seed_session_run(app, sid, anomaly="Angel Haven", started_at=t0,
+                      ended_at=t10, participants=[1001], combined_bounty=0)
+    seed_session_run(app, sid, anomaly="Angel Hub", started_at=t0,
+                      ended_at=t10, participants=[1001], combined_bounty=0)
+
+    row = session_performance_row(app, sid)
+    assert row["site_breakdown"], "site_breakdown must still be populated when session bounty is 0"
+    for site in row["site_breakdown"]:
+        assert site["ess"] == 0
+        assert site["bounty"] == 0
+
+
+def test_session_performance_site_breakdown_is_purely_additive_to_existing_row_keys(isolated, monkeypatch):
+    app = isolated
+    a = api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+
+    now = app.utcnow()
+    t0 = app.iso(now - timedelta(minutes=30))
+    t10 = app.iso(now - timedelta(minutes=20))
+    t20 = app.iso(now - timedelta(minutes=10))
+    t30 = app.iso(now)
+    sid = seed_session(app, started_at=t0, ended_at=t30,
+                        loot_value=2_000_000, salvage_value=1_000_000)
+    seed_session_run(app, sid, anomaly="Angel Haven", started_at=t0,
+                      ended_at=t10, participants=[1001], combined_bounty=12_000_000)
+    seed_session_run(app, sid, anomaly="Angel Haven", started_at=t10,
+                      ended_at=t20, participants=[1001], combined_bounty=8_000_000)
+    seed_session_run(app, sid, anomaly="Angel Hub", started_at=t20,
+                      ended_at=t30, participants=[1001], combined_bounty=10_000_000)
+    seed_session_ess(app, sid, entry_id=5002, character_id=1001, date=t30, amount=3_000_000)
+
+    row = session_performance_row(app, sid)
+    assert row["bounty"] == pytest.approx(30_000_000, rel=1e-6)
+    assert row["ess"] == pytest.approx(3_000_000, rel=1e-6)
+    assert row["loot"] == pytest.approx(2_000_000, rel=1e-6)
+    assert row["salvage"] == pytest.approx(1_000_000, rel=1e-6)
+    assert row["sites"] == 3
+    assert row["ratting_isk"] == pytest.approx(33_000_000, rel=1e-6)
+    assert row["ratting_isk_hr"] == pytest.approx(33_000_000 / 1800 * 3600, rel=1e-6)
+    assert "site_breakdown" in row
+
+
+# ---------------------------------------------------------------------------
+# BATCH_4 (plan-spec-stats-corp-wave-enhancements.yaml) DESIGN.SITE_TIMES:
+# site_time_summary pure function + GET /api/site-times. Neither exists yet
+# (AttributeError on app.site_time_summary, 404 on the route).
+# All timestamps are relative to app.utcnow() because of the rolling 90-day cutoff.
+# ---------------------------------------------------------------------------
+
+ROCK_HAVEN = "Rock Haven · Pirate Gate"
+GAS_HAVEN = "Gas Haven · Chemical Factory"
+
+
+def seed_timed_run(app, uid=1, *, duration, hours_ago=2, anomaly="Angel Haven", variant=None,
+                   status="complete", participants=(1001,), ships_json="[]", esi_synced_at=None,
+                   ended=True):
+    """One run of exactly `duration` seconds that ended `hours_ago` ago. esi_synced_at defaults
+    to NULL on purpose: an ESI-pending run must still count (A12)."""
+    now = app.utcnow()
+    end_dt = now - timedelta(hours=hours_ago)
+    started = app.iso(end_dt - timedelta(seconds=duration))
+    ended_at = app.iso(end_dt) if ended else None
+    with app.db() as c:
+        if app.USE_POSTGRES:
+            c.execute("INSERT INTO users(id,created_at) VALUES(?,?) ON CONFLICT(id) DO NOTHING", (uid, int(time.time())))
+        else:
+            c.execute("INSERT OR IGNORE INTO users(id,created_at) VALUES(?,?)", (uid, int(time.time())))
+    sql = ("INSERT INTO runs(user_id,anomaly,variant,started_at,ended_at,participants_json,status,combined_bounty,"
+           "system_name,ships_json,esi_synced_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+    args = (uid, anomaly, variant, started, ended_at, json.dumps(list(participants)), status, 0, "W-16DY", ships_json, esi_synced_at)
+    with app.db() as c:
+        if app.USE_POSTGRES:
+            return c.execute(sql + " RETURNING id", args).fetchone()["id"]
+        return c.execute(sql, args).lastrowid
+
+
+def run_site_time_summary(app, anomaly, variant, names=None):
+    now = app.utcnow()
+    with app.db() as c:
+        runs = c.execute("SELECT * FROM runs WHERE user_id=1").fetchall()
+    return app.site_time_summary(runs, names or {1001: "Pilot 1001", 1002: "Pilot 1002"},
+                                 anomaly=anomaly, variant=variant,
+                                 cutoff=now - timedelta(days=90), now=now)
+
+
+def test_site_time_summary_variant_scope_then_falls_back_to_whole_site(isolated, monkeypatch):
+    app = isolated
+    for d in (600, 900, 1200):
+        seed_timed_run(app, duration=d, variant=ROCK_HAVEN)
+    seed_timed_run(app, duration=300, variant=GAS_HAVEN)
+
+    exact = run_site_time_summary(app, "Angel Haven", ROCK_HAVEN)
+    assert exact["scope"] == "variant"
+    assert exact["overall"]["runs"] == 3
+    assert exact["overall"]["median_seconds"] == 900
+    assert exact["overall"]["best_seconds"] == 600
+    assert exact["overall"]["mean_seconds"] == pytest.approx(900)
+
+    fallback = run_site_time_summary(app, "Angel Haven", "nope")
+    assert fallback["scope"] == "site"
+    assert fallback["overall"]["runs"] == 4
+    assert fallback["overall"]["median_seconds"] == 750
+    assert fallback["overall"]["best_seconds"] == 300
+
+
+def test_site_time_summary_counts_esi_pending_and_excludes_other_runs(isolated, monkeypatch):
+    app = isolated
+    seed_timed_run(app, duration=600, esi_synced_at=None)                       # ESI-pending: counts
+    seed_timed_run(app, duration=1000, esi_synced_at=app.iso(app.utcnow()))     # synced: counts
+    seed_timed_run(app, duration=5000, status="cancelled")                      # not complete
+    seed_timed_run(app, duration=5000, status="active", ended=False)            # still running
+    seed_timed_run(app, duration=7000, hours_ago=91 * 24)                       # older than 90 days
+    seed_timed_run(app, duration=2000, anomaly="Angel Hub")                     # other anomaly
+
+    s = run_site_time_summary(app, "Angel Haven", "")
+    assert s["overall"]["runs"] == 2
+    assert s["overall"]["median_seconds"] == 800
+    assert s["overall"]["best_seconds"] == 600
+
+
+def test_site_time_summary_fit_groups_dedupe_two_pilot_run(isolated, monkeypatch):
+    app = isolated
+    gila_a = lambda cid: {"character_id": cid, "character": f"Pilot {cid}", "ship_type_id": 17715,
+                          "ship": "Gila", "ship_source": "manual", "fit_label": "FIT-A", "fit_eft": None}
+    praxis = {"character_id": 1001, "character": "Pilot 1001", "ship_type_id": 47466,
+              "ship": "Praxis", "ship_source": "manual", "fit_label": None, "fit_eft": None}
+    seed_timed_run(app, duration=600, ships_json=json.dumps([gila_a(1001)]))
+    seed_timed_run(app, duration=900, ships_json=json.dumps([gila_a(1001)]))
+    seed_timed_run(app, duration=300, ships_json=json.dumps([praxis]))
+    # two pilots, both Gila FIT-A: ONE run in the group and ONE in overall
+    seed_timed_run(app, duration=1200, participants=(1001, 1002), ships_json=json.dumps([gila_a(1001), gila_a(1002)]))
+    seed_timed_run(app, duration=1500)  # no ship info: overall only, no fit group
+
+    s = run_site_time_summary(app, "Angel Haven", "")
+    assert s["overall"]["runs"] == 5
+    assert len(s["fits"]) == 2
+    gila, prax = s["fits"]  # sorted -runs
+    assert (gila["ship_key"], gila["fit_label"], gila["runs"]) == ("t:17715", "FIT-A", 3)
+    assert gila["median_seconds"] == 900 and gila["best_seconds"] == 600
+    assert gila["mean_seconds"] == pytest.approx(900)
+    assert (prax["ship_key"], prax["fit_label"], prax["runs"]) == ("t:47466", None, 1)
+    assert prax["median_seconds"] == 300 and prax["best_seconds"] == 300
+
+
+def test_site_time_summary_no_runs_returns_null_overall_and_empty_fits(isolated, monkeypatch):
+    app = isolated
+    s = run_site_time_summary(app, "Angel Haven", ROCK_HAVEN)
+    assert s["overall"] is None
+    assert s["fits"] == []
+    assert s["scope"] == "site"
+
+
+def test_site_times_endpoint_validation_and_auth(isolated, monkeypatch):
+    app = isolated
+    a, anon = api_client(app), api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+
+    ok = a.get("/api/site-times", params={"anomaly": "Angel Haven", "variant": ""})
+    assert ok.status_code == 200, ok.text  # route exists (else the 401/400 checks below prove nothing)
+
+    assert a.get("/api/site-times", params={"anomaly": "Not A Site", "variant": ""}).status_code == 400
+    assert a.get("/api/site-times", params={"anomaly": "Angel Haven", "variant": "x" * 121}).status_code == 400
+    assert a.get("/api/site-times", params={"anomaly": "Angel Haven", "variant": "x" * 120}).status_code == 200
+
+    assert anon.get("/api/site-times", params={"anomaly": "Angel Haven"}).status_code == 401
+
+
+def test_site_times_endpoint_no_runs_returns_null_overall_and_empty_fits(isolated, monkeypatch):
+    app = isolated
+    a = api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+    r = a.get("/api/site-times", params={"anomaly": "Angel Haven", "variant": ROCK_HAVEN})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["anomaly"] == "Angel Haven" and body["variant"] == ROCK_HAVEN and body["days"] == 90
+    assert body["scope"] == "site"
+    assert body["overall"] is None
+    assert body["fits"] == []
+
+
+def test_site_times_endpoint_is_own_only_and_returns_fit_rows(isolated, monkeypatch):
+    app = isolated
+    a = api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+    gila = json.dumps([{"character_id": 1001, "character": "Pilot 1001", "ship_type_id": 17715,
+                        "ship": "Gila", "ship_source": "manual", "fit_label": "FIT-A", "fit_eft": None}])
+    seed_timed_run(app, 1, duration=600, variant=ROCK_HAVEN, ships_json=gila)  # ESI-pending, still counts
+    seed_timed_run(app, 1, duration=900, variant=ROCK_HAVEN, ships_json=gila)
+    seed_timed_run(app, 2, duration=9999, variant=ROCK_HAVEN, ships_json=gila)  # another account
+    seed_timed_run(app, 1, duration=4444, anomaly="Angel Hub")                  # another site
+
+    r = a.get("/api/site-times", params={"anomaly": "Angel Haven", "variant": ROCK_HAVEN})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["scope"] == "variant"
+    assert body["overall"]["runs"] == 2
+    assert body["overall"]["median_seconds"] == 750 and body["overall"]["best_seconds"] == 600
+    assert len(body["fits"]) == 1
+    fit = body["fits"][0]
+    assert (fit["ship_key"], fit["ship_type_id"], fit["ship"], fit["fit_label"], fit["runs"]) == ("t:17715", 17715, "Gila", "FIT-A", 2)
+    assert {"median_seconds", "mean_seconds", "best_seconds"} <= set(fit)
+    assert "9999" not in r.text and "4444" not in r.text

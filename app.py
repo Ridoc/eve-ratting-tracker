@@ -1,5 +1,5 @@
 
-import os,time,json,base64,sqlite3,secrets,asyncio,re,hashlib,threading,unicodedata
+import os,time,json,csv,io,statistics,base64,sqlite3,secrets,asyncio,re,hashlib,threading,unicodedata
 from collections import deque
 from datetime import datetime,timezone,timedelta
 from email.utils import parsedate_to_datetime
@@ -28,6 +28,9 @@ AUTO_SYNC_INTERVAL_SECONDS=max(60,int(os.getenv("ESI_AUTO_SYNC_SECONDS","1800"))
 AUTO_SYNC_INITIAL_DELAY_SECONDS=max(1,int(os.getenv("ESI_AUTO_SYNC_INITIAL_DELAY_SECONDS","10")))
 ESI_SHIP_DETECT=os.getenv("ESI_SHIP_DETECT","1")!="0"
 CORP_SHARING_ENABLED=os.getenv("CORP_SHARING_ENABLED","1")!="0"
+FIT_CONSENT_VERSION=2
+SITE_TIME_DAYS=90
+SITE_TIME_VARIANT_MAX=120
 CORP_OPTIN_AFFILIATION=os.getenv("CORP_OPTIN_AFFILIATION","1")!="0"
 
 SCOPES=["esi-skills.read_skills.v1","esi-skills.read_skillqueue.v1","esi-wallet.read_character_wallet.v1","esi-location.read_location.v1","esi-location.read_ship_type.v1"]
@@ -215,6 +218,7 @@ def init_db():
         for d in ["corporation_id BIGINT"]:
             ensure_col(c,"characters",d if USE_POSTGRES else d.replace("BIGINT","INTEGER"))
         ensure_col(c,"characters","corporation_checked_at TEXT")
+        ensure_col(c,"characters","share_corp_fits_version INTEGER DEFAULT 0")
         migrate(c,USE_POSTGRES,ensure_col)
 init_db()
 
@@ -294,7 +298,7 @@ async def refresh(row):
     claims=await accounts.validate_token(t["access_token"])
     if claims["sub"]!=f"CHARACTER:EVE:{row['character_id']}" or claims["owner"]!=row["owner_hash"]:
         with db() as c:
-            c.execute(f"UPDATE characters SET share_corp_stats=0,share_corp_fits=0 WHERE characters.user_id={user_id()} AND character_id=?",(row["character_id"],))
+            c.execute(f"UPDATE characters SET share_corp_stats=0,share_corp_fits=0,share_corp_fits_version=0 WHERE characters.user_id={user_id()} AND character_id=?",(row["character_id"],))
         raise ValueError("Character ownership changed")
     a=t["access_token"]; rr=t.get("refresh_token",row["refresh_token"]); ex=int(time.time())+int(t.get("expires_in",1200))
     with db() as c:c.execute(f"UPDATE characters SET access_token=?,refresh_token=?,expires_at=? WHERE characters.user_id={user_id()} AND character_id=?",(a,rr,ex,row["character_id"]))
@@ -721,6 +725,36 @@ def pilot_run_entries(runs,names_by_cid,*,cutoff,now,only_characters=None,includ
                 "fit_label":row["fit_label"],"seconds":seconds,"bounty":bounty,"isk_hr":isk_hr,
             }
 
+def _time_stats(seconds):
+    return {"runs":len(seconds),"median_seconds":statistics.median(seconds),"mean_seconds":sum(seconds)/len(seconds),"best_seconds":min(seconds)}
+
+def site_time_summary(runs,names_by_cid,*,anomaly,variant,cutoff,now):
+    picked=[]
+    for run in runs:
+        if run["status"]!="complete" or run["anomaly"]!=anomaly or not run["ended_at"]:continue
+        try:ended=parse_iso(run["ended_at"])
+        except Exception:continue
+        if not (cutoff<=ended<=now):continue
+        seconds=effective_run_seconds(run,now)
+        if seconds>0:picked.append((run,seconds))
+    scope="variant" if any(r["variant"]==variant for r,_ in picked) else "site"
+    if scope=="variant":picked=[(r,sec) for r,sec in picked if r["variant"]==variant]
+    if not picked:return {"scope":scope,"overall":None,"fits":[]}
+    groups={}
+    for run,seconds in picked:
+        seen=set()
+        for row in pilot_match(run,names_by_cid):
+            key=ship_key(row["ship_type_id"],row["ship"])
+            if not key:continue
+            gk=(key,row["fit_label"])
+            if gk in seen:continue
+            seen.add(gk)
+            g=groups.setdefault(gk,{"ship_type_id":row["ship_type_id"],"ship":row["ship"],"seconds":[]})
+            g["seconds"].append(seconds)
+    fits=[{"ship_key":k[0],"ship_type_id":g["ship_type_id"],"ship":g["ship"],"fit_label":k[1],**_time_stats(g["seconds"])} for k,g in groups.items()]
+    fits.sort(key=lambda f:(-f["runs"],f["ship"] or "",f["fit_label"] or ""))
+    return {"scope":scope,"overall":_time_stats([sec for _,sec in picked]),"fits":fits}
+
 def aggregate_pilot_entries(entries,key_fn):
     groups={}
     for e in entries:
@@ -797,7 +831,7 @@ def corp_load_runs(c,visible,now,days):
         (iso(cutoff),*owner_ids),
     ).fetchall()
 
-def corp_stats(visible,runs,*,days,now,fits_allowed):
+def corp_stats(visible,runs,*,days,now,fits_allowed,fits_sites_allowed=frozenset()):
     """DATA_PER_VISIBLE_C + FIT_RULE: builds the whitelisted summary/pilots/
     ships/ship_sites dicts. fit_label is nulled on every entry for a
     character not in fits_allowed before any aggregation, so a denied fit
@@ -838,9 +872,16 @@ def corp_stats(visible,runs,*,days,now,fits_allowed):
             fit_entries=[e for e in own if e.get("fit_label")]
             groups=aggregate_pilot_entries(fit_entries,lambda e:(e["ship_key"],e["fit_label"]))
             ship_info={e["ship_key"]:(e.get("ship_type_id"),e.get("ship")) for e in fit_entries}
+            site_breakdown_by_fit={}
+            if cid in fits_sites_allowed:
+                site_groups=aggregate_pilot_entries(fit_entries,lambda e:(e["ship_key"],e["fit_label"],e["anomaly"]))
+                for (sk,fl,anomaly),g in site_groups.items():
+                    site_breakdown_by_fit.setdefault((sk,fl),[]).append({"site":anomaly,"runs":g["runs"],"avg_duration":g["avg_duration"],"avg_isk_hr":g["avg_isk_hr"]})
+                for rows_ in site_breakdown_by_fit.values():
+                    rows_.sort(key=lambda x:-x["avg_isk_hr"])
             fits=sorted(
                 [{"ship_type_id":ship_info[k[0]][0],"ship":ship_info[k[0]][1],"fit_label":k[1],
-                  "sites":g["runs"],"avg_isk_hr":g["avg_isk_hr"]} for k,g in groups.items()],
+                  "sites":g["runs"],"avg_isk_hr":g["avg_isk_hr"],"site_breakdown":site_breakdown_by_fit.get(k,[])} for k,g in groups.items()],
                 key=lambda x:(-x["avg_isk_hr"],x["ship"] or "",x["fit_label"] or ""),
             )
         pilots.append({
@@ -877,15 +918,22 @@ def corp_stats(visible,runs,*,days,now,fits_allowed):
         "pilots":len(pilots),"sites":len(all_run_ids),"seconds":total_seconds,
         "bounty":total_bounty,"avg_isk_hr":(total_bounty/total_seconds*3600) if total_seconds else 0,
     }
-    return summary,pilots,ships,ship_sites
+    run_seconds={}
+    for e in entries:
+        run_seconds.setdefault(e["anomaly"],{}).setdefault(e["run_id"],e["seconds"])
+    site_times=[]
+    for site in sorted(run_seconds):
+        secs=list(run_seconds[site].values())
+        site_times.append({"site":site,"runs":len(secs),"pilots":len({e["character_id"] for e in entries if e["anomaly"]==site}),"median_duration":statistics.median(secs)})
+    return summary,pilots,ships,ship_sites,site_times
 
 def CORP_RESPONSE(status,days,S=None,name=None,stats=None):
-    summary,pilots,ships,ship_sites=stats if stats is not None else ({"pilots":0,"sites":0,"seconds":0,"bounty":0,"avg_isk_hr":0},[],[],[])
+    summary,pilots,ships,ship_sites,site_times=stats if stats is not None else ({"pilots":0,"sites":0,"seconds":0,"bounty":0,"avg_isk_hr":0},[],[],[],[])
     return {
         "status":status,"days":days,
         "corporation_id":S if status=="ok" else None,
         "corporation_name":name if status=="ok" else None,
-        "summary":summary,"pilots":pilots,"ships":ships,"ship_sites":ship_sites,
+        "summary":summary,"pilots":pilots,"ships":ships,"ship_sites":ship_sites,"site_times":site_times,
     }
 
 @app.get("/api/corp")
@@ -918,25 +966,28 @@ async def api_get_corp(days:int=30):
     visible_ids=[v["character_id"] for v in visible]
     placeholders=",".join("?"*len(visible_ids))
     with db() as c:
-        recheck=c.execute(f"SELECT character_id,share_corp_fits,last_esi_sync FROM characters WHERE character_id IN ({placeholders}) AND share_corp_stats=1 AND connected=1",visible_ids).fetchall()
+        recheck=c.execute(f"SELECT character_id,share_corp_fits,COALESCE(share_corp_fits_version,0) AS fits_version,last_esi_sync FROM characters WHERE character_id IN ({placeholders}) AND share_corp_stats=1 AND connected=1",visible_ids).fetchall()
         survivors={r["character_id"]:bool(r["share_corp_fits"]) for r in recheck if _esi_fresh(r["last_esi_sync"],now)}
+        fits_versions={r["character_id"]:r["fits_version"] for r in recheck if _esi_fresh(r["last_esi_sync"],now)}
         survivor_ids=set(survivors)&set(visible_ids)
         if not survivor_ids:
             return JSONResponse(CORP_RESPONSE("ok",days,S,name))
         final_visible=[v for v in visible if v["character_id"] in survivor_ids]
         runs=corp_load_runs(c,final_visible,now,days)
     fits_allowed={cid for cid,allowed in survivors.items() if allowed}
-    stats=corp_stats(final_visible,runs,days=days,now=now,fits_allowed=fits_allowed)
+    fits_sites_allowed={cid for cid in fits_allowed if fits_versions.get(cid,0)>=FIT_CONSENT_VERSION}
+    stats=corp_stats(final_visible,runs,days=days,now=now,fits_allowed=fits_allowed,fits_sites_allowed=fits_sites_allowed)
     return JSONResponse(CORP_RESPONSE("ok",days,S,name,stats))
 
 @app.get("/api/corp-sharing")
 async def api_get_corp_sharing():
     if not CORP_SHARING_ENABLED:raise HTTPException(404)
     with db() as c:
-        rows=c.execute(f"SELECT character_id,name,COALESCE(share_corp_stats,0) AS share,COALESCE(share_corp_fits,0) AS share_fits,corporation_id,last_esi_sync,share_corp_changed_at FROM characters WHERE characters.user_id={user_id()} AND COALESCE(connected,1)=1").fetchall()
+        rows=c.execute(f"SELECT character_id,name,COALESCE(share_corp_stats,0) AS share,COALESCE(share_corp_fits,0) AS share_fits,COALESCE(share_corp_fits_version,0) AS fits_version,corporation_id,last_esi_sync,share_corp_changed_at FROM characters WHERE characters.user_id={user_id()} AND COALESCE(connected,1)=1").fetchall()
     now=utcnow()
     characters=[{
         "character_id":r["character_id"],"name":r["name"],"share":bool(r["share"]),"share_fits":bool(r["share_fits"]),
+        "share_fits_sites":bool(r["share_fits"] and r["fits_version"]>=FIT_CONSENT_VERSION),
         "corporation_id":r["corporation_id"],"player_corp":is_player_corp(r["corporation_id"]) if r["corporation_id"] else None,
         "sync_fresh":_esi_fresh(r["last_esi_sync"],now),"changed_at":r["share_corp_changed_at"],
     } for r in rows]
@@ -955,16 +1006,16 @@ async def api_post_corp_sharing(cid:int,body:dict):
         row=c.execute(f"SELECT character_id FROM characters WHERE characters.user_id={user_id()} AND character_id=? AND COALESCE(connected,1)=1",(cid,)).fetchone()
         if not row:raise HTTPException(404,"Connected character not found.")
         if share is True:
-            c.execute(f"UPDATE characters SET share_corp_fits=0,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=? AND COALESCE(share_corp_stats,0)<>1",(changed,cid))
+            c.execute(f"UPDATE characters SET share_corp_fits=0,share_corp_fits_version=0,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=? AND COALESCE(share_corp_stats,0)<>1",(changed,cid))
             c.execute(f"UPDATE characters SET share_corp_stats=1,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=?",(changed,cid))
         elif share is False:
-            c.execute(f"UPDATE characters SET share_corp_stats=0,share_corp_fits=0,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=?",(changed,cid))
+            c.execute(f"UPDATE characters SET share_corp_stats=0,share_corp_fits=0,share_corp_fits_version=0,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=?",(changed,cid))
         if share_fits is True:
-            got=c.execute(f"UPDATE characters SET share_corp_fits=1,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=? AND share_corp_stats=1 RETURNING character_id",(changed,cid)).fetchone()
+            got=c.execute(f"UPDATE characters SET share_corp_fits=1,share_corp_fits_version={FIT_CONSENT_VERSION},share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=? AND share_corp_stats=1 RETURNING character_id",(changed,cid)).fetchone()
             if not got:raise HTTPException(400,"Enable stats sharing before fit sharing.")
         elif share_fits is False:
-            c.execute(f"UPDATE characters SET share_corp_fits=0,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=?",(changed,cid))
-        final=c.execute(f"SELECT COALESCE(share_corp_stats,0) AS share,COALESCE(share_corp_fits,0) AS share_fits FROM characters WHERE characters.user_id={user_id()} AND character_id=?",(cid,)).fetchone()
+            c.execute(f"UPDATE characters SET share_corp_fits=0,share_corp_fits_version=0,share_corp_changed_at=? WHERE characters.user_id={user_id()} AND character_id=?",(changed,cid))
+        final=c.execute(f"SELECT COALESCE(share_corp_stats,0) AS share,COALESCE(share_corp_fits,0) AS share_fits,COALESCE(share_corp_fits_version,0) AS fits_version FROM characters WHERE characters.user_id={user_id()} AND character_id=?",(cid,)).fetchone()
     if share is True and CORP_OPTIN_AFFILIATION:
         try:
             corp_by_cid=await fetch_affiliations([cid])
@@ -973,7 +1024,7 @@ async def api_post_corp_sharing(cid:int,body:dict):
                     c.execute(f"UPDATE characters SET corporation_id=?,corporation_checked_at=? WHERE characters.user_id={user_id()} AND character_id=?",(corp_by_cid[cid],iso(),cid))
         except Exception:
             pass
-    return JSONResponse({"ok":True,"character_id":cid,"share":bool(final["share"]),"share_fits":bool(final["share_fits"])})
+    return JSONResponse({"ok":True,"character_id":cid,"share":bool(final["share"]),"share_fits":bool(final["share_fits"]),"share_fits_sites":bool(final["share_fits"] and final["fits_version"]>=FIT_CONSENT_VERSION)})
 
 
 def cached_run_context(pids):
@@ -1128,10 +1179,22 @@ def session_performance(days=30):
                 participants.update(int(x) for x in json.loads(r["participants_json"] or "[]"))
             except Exception:
                 pass
+        site_groups={}
+        for r in rr:
+            site_groups.setdefault(r["anomaly"],[]).append(r)
+        site_breakdown=[]
+        for site,site_runs in site_groups.items():
+            site_bounty=sum(money(r["combined_bounty"]) for r in site_runs)
+            site_seconds=max(1,sum(effective_run_seconds(r) for r in site_runs))
+            site_ess=ess_total*site_bounty/bounty if bounty>0 else 0
+            site_ratting=site_bounty+site_ess
+            site_breakdown.append({"anomaly":site,"runs":len(site_runs),"seconds":site_seconds,"bounty":site_bounty,
+                                    "ess":site_ess,"ratting_isk":site_ratting,"ratting_isk_hr":site_ratting/site_seconds*3600})
+        site_breakdown.sort(key=lambda s:(-s["runs"],s["anomaly"]))
         row={"id":ses["id"],"date":end.strftime("%b %d"),"ended_at":ses["ended_at"],"duration_seconds":seconds,
              "sites":len(rr),"participants":len(participants),"bounty":bounty,"ess":ess_total,"loot":loot,"salvage":salvage,"bonus":bonus,
              "escalation_sales":escalation_sales,"escalation_loot":escalation_loot,
-             "ratting_isk":ratting,"total_isk":total,"ratting_isk_hr":ratting_hr,"total_isk_hr":total_hr}
+             "ratting_isk":ratting,"total_isk":total,"ratting_isk_hr":ratting_hr,"total_isk_hr":total_hr,"site_breakdown":site_breakdown}
         rows.append(row)
         total_income+=total;total_ratting+=ratting;total_seconds+=seconds;total_sites+=len(rr)
         if best is None or ratting_hr>best["ratting_isk_hr"]:best=row
@@ -1299,7 +1362,7 @@ async def api_remove_character(cid:int):
         others=c.execute(f"SELECT character_id,name FROM characters WHERE characters.user_id={user_id()} AND character_id<>? AND COALESCE(connected,1)=1 ORDER BY connected_at",(cid,)).fetchall()
         if row["character_role"]=="main" and others:
             return JSONResponse({"ok":False,"error":"Set another connected character as Main before removing the current Main character.","requires_new_main":True,"alternatives":[dict(x) for x in others]},409)
-        c.execute(f"UPDATE characters SET connected=0,character_role='alt',access_token='',refresh_token='',expires_at=0,share_corp_stats=0,share_corp_fits=0 WHERE characters.user_id={user_id()} AND character_id=?",(cid,))
+        c.execute(f"UPDATE characters SET connected=0,character_role='alt',access_token='',refresh_token='',expires_at=0,share_corp_stats=0,share_corp_fits=0,share_corp_fits_version=0 WHERE characters.user_id={user_id()} AND character_id=?",(cid,))
     return JSONResponse({"ok":True,"character_id":cid})
 
 @app.get("/api/dashboard")
@@ -1499,6 +1562,16 @@ def _own_names_by_cid():
     with db() as c:
         rows=c.execute(f"SELECT character_id,name FROM characters WHERE characters.user_id={user_id()} ").fetchall()
     return {r["character_id"]:r["name"] for r in rows}
+
+@app.get("/api/site-times")
+async def api_site_times(anomaly:str="",variant:str=""):
+    if anomaly not in ANOMALIES or len(variant)>SITE_TIME_VARIANT_MAX:
+        return JSONResponse({"ok":False,"error":"Invalid site."},400)
+    now=utcnow()
+    with db() as c:
+        runs=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} AND anomaly=? AND status='complete' AND ended_at IS NOT NULL",(anomaly,)).fetchall()
+    res=site_time_summary(runs,_own_names_by_cid(),anomaly=anomaly,variant=variant,cutoff=now-timedelta(days=SITE_TIME_DAYS),now=now)
+    return JSONResponse({"ok":True,"anomaly":anomaly,"variant":variant,"days":SITE_TIME_DAYS,**res})
 
 @app.get("/api/run/{rid}")
 async def api_get_run(rid:int):
@@ -1848,6 +1921,16 @@ def ship_site_performance(days=30,*,runs=None,names_by_cid=None):
     out=[{**g,"ship_key":k[0],"ship":ship_by_key.get(k[0]),"anomaly":k[1]} for k,g in groups.items()]
     return sorted(out,key=lambda x:(-x["avg_isk_hr"],x["ship"] or "",x["anomaly"] or ""))
 
+def fit_site_performance(days=30,*,runs=None,names_by_cid=None):
+    runs,names_by_cid,cutoff,now=_ship_stats_runs(days,runs,names_by_cid)
+    entries=[e for e in pilot_run_entries(runs,names_by_cid,cutoff=cutoff,now=now) if e.get("ship_key")]
+    groups=aggregate_pilot_entries(entries,lambda e:(e["ship_key"],e.get("fit_label"),e["anomaly"]))
+    ship_info={e["ship_key"]:(e.get("ship"),e.get("ship_type_id")) for e in entries}
+    out=[{"ship_key":k[0],"ship_type_id":ship_info[k[0]][1],"ship":ship_info[k[0]][0],"fit_label":k[1],"anomaly":k[2],
+          "runs":g["runs"],"pilots":g["pilots"],"avg_duration":g["avg_duration"],"avg_isk_hr":g["avg_isk_hr"],
+          "best_isk_hr":g["best_isk_hr"]} for k,g in groups.items()]
+    return sorted(out,key=lambda x:(x["anomaly"] or "",-x["avg_isk_hr"],x["ship"] or "",x["fit_label"] or ""))
+
 def ship_coverage(days=30,*,runs=None,names_by_cid=None):
     runs,names_by_cid,cutoff,now=_ship_stats_runs(days,runs,names_by_cid)
     entries=list(pilot_run_entries(runs,names_by_cid,cutoff=cutoff,now=now))
@@ -1873,12 +1956,85 @@ async def progression_page(request:Request,days:int=30):
     boot={"page":"progression","characters":out,"luck_stats":progression_luck_stats(days),"site_performance":progression_site_performance(days),"ship_performance":ship_performance(days,runs=ship_runs,names_by_cid=ship_names_by_cid),"ship_site_performance":ship_site_performance(days,runs=ship_runs,names_by_cid=ship_names_by_cid),"ship_coverage":ship_coverage(days,runs=ship_runs,names_by_cid=ship_names_by_cid),"version":APP_VERSION}
     return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"Progression"})
 
+HISTORY_SORT_KEYS=("date","site","system","ship","duration","bounty","isk_hr")
+HISTORY_DEFAULT_DIR={"date":"desc","duration":"desc","bounty":"desc","isk_hr":"desc","site":"asc","system":"asc","ship":"asc"}
+
+def parse_history_filters(qp):
+    """Never raises: a bad bookmark must degrade to defaults, not 422 the page."""
+    def txt(name):return str(qp.get(name) or "").strip()[:100]
+    def day(name):
+        v=str(qp.get(name) or "")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",v):return ""
+        try:datetime.strptime(v,"%Y-%m-%d")
+        except ValueError:return ""
+        return v
+    d_from,d_to=day("date_from"),day("date_to")
+    if d_from and d_to and d_from>d_to:d_from,d_to=d_to,d_from
+    t=str(qp.get("tzo") or "")
+    tzo=max(-840,min(840,int(t))) if re.fullmatch(r"-?\d{1,4}",t) else 0
+    sort=str(qp.get("sort") or "");sort=sort if sort in HISTORY_SORT_KEYS else "date"
+    direction=str(qp.get("dir") or "");direction=direction if direction in ("asc","desc") else HISTORY_DEFAULT_DIR[sort]
+    q,site,ship=txt("q"),txt("site"),txt("ship")
+    return {"q":q,"site":site,"ship":ship,"date_from":d_from,"date_to":d_to,"tzo":tzo,"sort":sort,"dir":direction,"active":bool(q or site or ship or d_from or d_to)}
+
+def _distinct_casefold(values):
+    seen={}
+    for v in values:
+        v=str(v or "").strip()
+        if v and v.casefold() not in seen:seen[v.casefold()]=v
+    return [seen[k] for k in sorted(seen)]
+
+def history_row_keys(r):
+    ships=normalize_run_ships(r["ships_json"])
+    try:
+        ended=parse_iso(r["ended_at"]) if r["ended_at"] else None
+        if ended is not None and ended.tzinfo is None:ended=ended.replace(tzinfo=timezone.utc)
+    except Exception:ended=None
+    try:seconds=effective_run_seconds(r)
+    except Exception:seconds=0
+    bounty=money(r["combined_bounty"])
+    return {"ship_names":_distinct_casefold(e.get("ship") for e in ships),"fit_labels":_distinct_casefold(e.get("fit_label") for e in ships),
+        "ended":ended,"seconds":seconds,"bounty":bounty,"isk_hr":bounty/seconds*3600 if seconds else 0,
+        "anomaly":str(r["anomaly"] or ""),"variant":str(r["variant"] or ""),"system_name":str(r["system_name"] or "")}
+
+def filter_sort_history_runs(rows,f,keys=None):
+    rows=list(rows)
+    if keys is None:keys={r["id"]:history_row_keys(r) for r in rows}
+    k=lambda r:keys[r["id"]]
+    q=f["q"].casefold();site=f["site"].casefold();ship=f["ship"].casefold();d_from,d_to,tzo=f["date_from"],f["date_to"],f["tzo"]
+    def keep(r):
+        x=k(r)
+        if q and q not in " ".join([x["anomaly"],x["variant"],x["system_name"],*x["ship_names"],*x["fit_labels"]]).casefold():return False
+        if site and x["anomaly"].casefold()!=site:return False
+        if ship and not any(n.casefold()==ship for n in x["ship_names"]):return False
+        if d_from or d_to:
+            if x["ended"] is None:return False
+            day=(x["ended"]+timedelta(minutes=tzo)).date().isoformat()
+            if (d_from and day<d_from) or (d_to and day>d_to):return False
+        return True
+    rows=[r for r in rows if keep(r)]
+    # Tie-break (ended desc, id desc) is applied first and the main sort is stable, so ties look the same in both directions.
+    rows.sort(key=lambda r:(k(r)["ended"].timestamp() if k(r)["ended"] else float("-inf"),r["id"]),reverse=True)
+    sort=f["sort"]
+    keyfn={"date":lambda x:x["ended"],"site":lambda x:(x["anomaly"].casefold(),x["variant"].casefold()),"system":lambda x:x["system_name"].casefold(),
+        "ship":lambda x:"\x00".join(n.casefold() for n in x["ship_names"]),"duration":lambda x:x["seconds"],"bounty":lambda x:x["bounty"],"isk_hr":lambda x:x["isk_hr"]}[sort]
+    missing={"date":lambda x:x["ended"] is None,"site":lambda x:not x["anomaly"],"system":lambda x:not x["system_name"],"ship":lambda x:not x["ship_names"]}.get(sort,lambda x:False)
+    present=[r for r in rows if not missing(k(r))];absent=[r for r in rows if missing(k(r))]
+    return sorted(present,key=lambda r:keyfn(k(r)),reverse=f["dir"]=="desc")+absent
+
+def history_filter_options(keys):
+    vals=list(keys.values())
+    return {"sites":_distinct_casefold(x["anomaly"] for x in vals),"ships":_distinct_casefold(n for x in vals for n in x["ship_names"])}
+
+def _history_completed_runs(c):
+    return c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} AND status='complete' ORDER BY ended_at DESC").fetchall()
+
 @app.get("/history",response_class=HTMLResponse)
 async def history(request:Request,days:int=7,run_page:int=1,session_page:int=1,analytics:int=0):
     days=30 if days==30 else 7; start_day=utcnow().date()-timedelta(days=days-1)
     run_page=max(1,int(run_page or 1));session_page=max(1,int(session_page or 1));runs_per_page=30;sessions_per_page=20
     with db() as c:
-        rs=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} AND status='complete' ORDER BY ended_at DESC").fetchall()
+        rs=_history_completed_runs(c)
         ss=c.execute(f"SELECT * FROM sessions WHERE sessions.user_id={user_id()} AND status='complete' ORDER BY ended_at DESC").fetchall()
         ess=c.execute(f"""SELECT e.*,COALESCE(ch.name,CAST(e.character_id AS TEXT)) AS character_name FROM ess_events e LEFT JOIN characters ch ON ch.character_id=e.character_id  WHERE e.user_id={user_id()} ORDER BY e.date DESC""").fetchall()
         alls=c.execute(f"SELECT id FROM sessions WHERE sessions.user_id={user_id()} AND status='complete' ORDER BY id DESC LIMIT 500").fetchall()
@@ -1898,24 +2054,74 @@ async def history(request:Request,days:int=7,run_page:int=1,session_page:int=1,a
         if k in buckets:buckets[k]["ess"]+=money(e["amount"])
     for b in buckets.values():
         total_income=sum(money(b[k]) for k in ["bounty","ess","loot","salvage","bonus"]);b["isk_hr"]=total_income/b["seconds"]*3600 if b["seconds"] else 0
-    run_total=len(rs);session_total=len(sess);run_pages=max(1,(run_total+runs_per_page-1)//runs_per_page);session_pages=max(1,(session_total+sessions_per_page-1)//sessions_per_page)
+    hf=parse_history_filters(request.query_params);hkeys={r["id"]:history_row_keys(r) for r in rs}
+    filtered=rs if analytics else filter_sort_history_runs(rs,hf,hkeys)
+    run_total=len(rs);run_filtered_total=len(filtered);session_total=len(sess);run_pages=max(1,(run_filtered_total+runs_per_page-1)//runs_per_page);session_pages=max(1,(session_total+sessions_per_page-1)//sessions_per_page)
     run_page=min(run_page,run_pages);session_page=min(session_page,session_pages)
-    run_slice=rs[(run_page-1)*runs_per_page:run_page*runs_per_page];session_slice=sess[(session_page-1)*sessions_per_page:session_page*sessions_per_page]
+    run_slice=filtered[(run_page-1)*runs_per_page:run_page*runs_per_page];session_slice=sess[(session_page-1)*sessions_per_page:session_page*sessions_per_page]
     avg_duration=(sum(effective_run_seconds(r) for r in rs)/run_total if run_total else 0);total_bonus=sum((money(r["escalation_sale_value"]) if r["escalation_status"] in ("Sold","Ran Myself") else 0)+money(r["rare_spawn_value"]) for r in rs)
     recent_escalations=[enrich(r) for r in rs if (r["escalation_name"] or "").strip()][:8]
     analytics_cutoff=utcnow()-timedelta(days=days+2)
     analytics_runs=[enrich(r) for r in rs if r["ended_at"] and parse_iso(r["ended_at"])>=analytics_cutoff]
     analytics_sessions=[d for d in sess if d.get("ended_at") and parse_iso(d["ended_at"])>=analytics_cutoff]
     analytics_ess=[dict(e) for e in ess if e["date"] and parse_iso(e["date"])>=analytics_cutoff]
-    history_data={"days":days,"runs":analytics_runs if analytics else [enrich(r) for r in run_slice],"sessions":analytics_sessions if analytics else session_slice,"ess":analytics_ess if analytics else [dict(e) for e in ess[:100]],"analytics_runs":analytics_runs,"analytics_sessions":analytics_sessions,"analytics_ess":analytics_ess,"all_sessions":[dict(x) for x in alls],"chart_data":list(buckets.values()),"recent_escalations":recent_escalations,"run_page":run_page,"run_pages":run_pages,"run_total":run_total,"runs_per_page":runs_per_page,"session_page":session_page,"session_pages":session_pages,"session_total":session_total,"sessions_per_page":sessions_per_page,"summary":{"avg_duration_seconds":avg_duration,"total_bonus":total_bonus}}
+    history_data={"days":days,"runs":analytics_runs if analytics else [enrich(r) for r in run_slice],"sessions":analytics_sessions if analytics else session_slice,"ess":analytics_ess if analytics else [dict(e) for e in ess[:100]],"analytics_runs":analytics_runs,"analytics_sessions":analytics_sessions,"analytics_ess":analytics_ess,"all_sessions":[dict(x) for x in alls],"chart_data":list(buckets.values()),"recent_escalations":recent_escalations,"run_page":run_page,"run_pages":run_pages,"run_total":run_total,"run_filtered_total":run_filtered_total,"filters":{k:hf[k] for k in ("q","site","ship","date_from","date_to","tzo","sort","dir")},"filter_active":hf["active"],"filter_options":history_filter_options(hkeys),"runs_per_page":runs_per_page,"session_page":session_page,"session_pages":session_pages,"session_total":session_total,"sessions_per_page":sessions_per_page,"summary":{"avg_duration_seconds":avg_duration,"total_bonus":total_bonus}}
     boot={"page":"history","history":history_data,"version":APP_VERSION}
     return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"History"})
+
+HISTORY_CSV_COLUMNS=("run_id","session_id","started_at_utc","ended_at_utc","system","site","variant","ships","fit_labels","duration_seconds","bounty_isk","isk_per_hour","escalation","escalation_status","escalation_value_isk","rare_spawn","rare_spawn_value_isk","total_isk")
+
+def _csv_guard(v):
+    # Spreadsheet apps execute cells that start with these characters as formulas.
+    v=str(v if v is not None else "")
+    return "'"+v if v[:1] in ("=","+","-","@","\t","\r") else v
+
+def _csv_utc(raw):
+    try:
+        d=parse_iso(raw) if raw else None
+        if d is None:return ""
+        if d.tzinfo is None:d=d.replace(tzinfo=timezone.utc)
+        return d.astimezone(timezone.utc).isoformat(timespec="seconds")
+    except Exception:return ""
+
+def history_csv(rows):
+    # Built from raw columns, not enrich(): enrich json.loads participants_json unguarded and one bad row would 500 the export.
+    out=io.StringIO();w=csv.writer(out);w.writerow(HISTORY_CSV_COLUMNS)
+    for r in rows:
+        x=history_row_keys(r)
+        bounty=round(x["bounty"]);status=r["escalation_status"] or ""
+        esc_val=round(money(r["escalation_sale_value"])) if status in ("Sold","Ran Myself") else 0
+        rare_val=round(money(r["rare_spawn_value"]))
+        w.writerow([r["id"],r["session_id"] if r["session_id"] is not None else "",_csv_utc(r["started_at"]),_csv_utc(r["ended_at"]),
+            _csv_guard(x["system_name"]),_csv_guard(x["anomaly"]),_csv_guard(x["variant"]),_csv_guard("; ".join(x["ship_names"])),_csv_guard("; ".join(x["fit_labels"])),
+            x["seconds"],bounty,round(x["isk_hr"]),_csv_guard(r["escalation_name"]),_csv_guard(status),esc_val,_csv_guard(r["rare_spawn_type"]),rare_val,bounty+esc_val+rare_val])
+    return out.getvalue()
+
+@app.get("/api/history/runs.csv")
+async def history_runs_csv(request:Request):
+    f=parse_history_filters(request.query_params)
+    with db() as c:
+        rs=_history_completed_runs(c)
+    # Filter/sort/write outside db(): DB_PROCESS_LOCK is process-wide and a big export must not hold it.
+    body=history_csv(filter_sort_history_runs(rs,f))
+    name=f"eve-ratting-history-{utcnow().strftime('%Y%m%d')}.csv"
+    return Response(body,media_type="text/csv",headers={"Content-Disposition":f'attachment; filename="{name}"'})
 
 @app.get("/corp",response_class=HTMLResponse)
 async def corp_page(request:Request,days:int=30):
     days=30 if days==30 else 7 if days==7 else 30
     boot={"page":"corp","days":days,"feature_enabled":CORP_SHARING_ENABLED,"version":APP_VERSION}
     return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"Corp"})
+
+@app.get("/statistics",response_class=HTMLResponse)
+async def statistics_page(request:Request,days:int=30):
+    days=30 if days==30 else 7 if days==7 else 30
+    with db() as c:
+        runs=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} ").fetchall()
+        own_character_ids=[x["character_id"] for x in c.execute(f"SELECT character_id FROM characters WHERE characters.user_id={user_id()} ").fetchall()]
+    names=_own_names_by_cid()
+    boot={"page":"statistics","days":days,"fit_site_performance":fit_site_performance(days,runs=runs,names_by_cid=names),"own_character_ids":own_character_ids,"corp_feature_enabled":CORP_SHARING_ENABLED,"version":APP_VERSION}
+    return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"Statistics"})
 
 @app.post("/ess/{eid}/assign")
 async def assign_ess(eid:int,session_id:str=Form(""),character_id:str=Form("")):

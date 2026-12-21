@@ -22,7 +22,7 @@ CONSENT_PHRASES = [
 
 def base_url(page):
     u = page.url
-    for marker in ["/dashboard", "/history", "/progression", "/?"]:
+    for marker in ["/dashboard", "/history", "/progression", "/statistics", "/?"]:
         if marker in u:
             u = u.split(marker)[0]
     return u.rstrip("/")
@@ -268,7 +268,7 @@ def corp_body(status, **overrides):
 
 def test_corp_nav_link_visible_on_every_page(page, test_app):
     base = base_url(page)
-    for path in ["/", "/dashboard", "/history", "/progression", "/?view=settings"]:
+    for path in ["/", "/dashboard", "/history", "/progression", "/?view=settings", "/statistics"]:
         page.goto(base + path)
         link = page.locator(".side-nav a", has_text="Corp")
         expect(link).to_be_visible()

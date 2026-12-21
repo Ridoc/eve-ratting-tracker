@@ -124,10 +124,63 @@ function waveRows(w){
    out+=`<div class="rat-row ${rareStarted?"rare-row":""}">
      <img class="eve-icon" src="${window.ICON_URLS[r[0]]||window.ICON_URLS.frigate}" alt="">
      <b>${escapeHtml(r[1])}× ${escapeHtml(r[2])}</b>
-     <span>${escapeHtml(r[3])}</span>
+     <span>${escapeHtml(r[3])}</span>${window.NpcEwar?.rowBadgesHtml(r)||""}
    </div>`;
  }
  return out;
+}
+let refCache={runId:null,siteTimes:null,corp:null,loaded:false,choice:null},refSeconds=null,refDeltaText="";
+const refDur=n=>{n=Math.max(0,Math.round(Number(n)||0));const h=Math.floor(n/3600),m=Math.floor(n%3600/60),sec=n%60;return h?`${h}h ${String(m).padStart(2,"0")}m ${String(sec).padStart(2,"0")}s`:`${m}m ${String(sec).padStart(2,"0")}s`};
+const refShipKey=(id,name)=>id?`t:${id}`:name?`n:${name}`:null;
+function updateRefDelta(sec){
+ const el=$("#refTimeDelta");if(!el)return;
+ let t="";
+ if(refSeconds>0){const d=Math.abs(Math.round(refSeconds-sec));t=sec<=refSeconds?`${refDur(d)} left to your median`:`${refDur(d)} over your median`}
+ if(t!==refDeltaText||el.textContent!==t){refDeltaText=t;el.textContent=t}
+}
+function renderRefTimes(run){
+ const box=$("#refTimeBox");if(!box||refCache.runId!==run.id||!refCache.loaded)return;
+ const st=refCache.siteTimes&&refCache.siteTimes.ok?refCache.siteTimes:null,fits=st?.fits||[],overall=st?.overall||null;
+ const corp=refCache.corp&&refCache.corp.status==="ok"?refCache.corp:null;
+ const mainId=(typeof DATA!=="undefined"?DATA.characters:[])?.[0]?.id;
+ const ships=run.ships||[],own=ships.find(x=>x.character_id===mainId)||ships[0]||null;
+ const ownKey=own?refShipKey(own.ship_type_id,own.ship):null;
+ let def="all",hint="";
+ if(ownKey){
+  let i=fits.findIndex(f=>f.ship_key===ownKey&&(f.fit_label||null)===(own.fit_label||null));
+  if(i<0)i=fits.findIndex(f=>f.ship_key===ownKey);
+  if(i>=0)def=String(i);else if(own.ship)hint=`No runs yet with ${own.ship}`;
+ }
+ let val=refCache.choice!=null&&(refCache.choice==="all"||fits[Number(refCache.choice)])?refCache.choice:def;
+ const opts=[`<option value="all"${val==="all"?" selected":""}>All my ships${overall?` (${overall.runs})`:""}</option>`].concat(fits.map((f,i)=>`<option value="${i}"${val===String(i)?" selected":""}>${escapeHtml(f.ship||"Unknown")} · ${escapeHtml(f.fit_label||"no fit label")} (${f.runs})</option>`)).join("");
+ const sel=val==="all"?overall:fits[Number(val)];
+ const lines=[];
+ if(sel)lines.push(`You: median ${refDur(sel.median_seconds)} · best ${refDur(sel.best_seconds)} · ${sel.runs} run${sel.runs===1?"":"s"} (${st.scope==="variant"?"this variant":"all variants"}, ${st.days||90} days)`);
+ const cs=(corp?.site_times||[]).find(x=>x.site===run.anomaly);
+ if(cs)lines.push(`Corp · this site: median ${refDur(cs.median_duration)} · ${cs.runs} runs · ${cs.pilots} pilots (${corp.days||30} days)`);
+ const refFit=val==="all"?(own?{ship_type_id:own.ship_type_id,ship:own.ship}:null):fits[Number(val)];
+ const css=refFit?(corp?.ship_sites||[]).find(x=>x.site===run.anomaly&&(refFit.ship_type_id?x.ship_type_id===refFit.ship_type_id:x.ship===refFit.ship)):null;
+ if(css)lines.push(`Corp · ${css.ship||"ship"}: avg ${refDur(css.avg_duration)} · ${css.runs} run${css.runs===1?"":"s"}`);
+ refSeconds=sel?Number(sel.median_seconds):cs?Number(cs.median_duration):null;
+ if(!lines.length){box.innerHTML=`<span class="small-title">Reference time</span><p class="hint">No reference yet. Complete this site to start your own baseline.</p>`;return}
+ box.innerHTML=`<div class="helper-head"><div><span class="small-title">Reference time</span></div><span id="refTimeDelta" class="ref-time-delta" aria-live="off"></span></div>
+  <label class="ref-time-select">Reference ship <select id="refShipSelect" aria-label="Reference ship">${opts}</select></label>
+  ${hint?`<p class="hint">${escapeHtml(hint)}</p>`:""}
+  ${lines.map(l=>`<p class="ref-time-line">${escapeHtml(l)}</p>`).join("")}
+  <small class="hint">Reference = median of completed runs, not a target.</small>`;
+ $("#refShipSelect")?.addEventListener("change",e=>{refCache.choice=e.target.value;refDeltaText="";renderRefTimes(run)});
+ refDeltaText="";
+}
+function loadRefTimes(run){
+ if(refCache.runId===run.id){renderRefTimes(run);return}
+ refCache={runId:run.id,siteTimes:null,corp:null,loaded:false,choice:null};refSeconds=null;refDeltaText="";
+ const id=run.id;
+ const j=r=>r.status==="fulfilled"&&r.value.ok?r.value.json().catch(()=>null):Promise.resolve(null);
+ Promise.allSettled([fetch(`/api/site-times?anomaly=${encodeURIComponent(run.anomaly)}&variant=${encodeURIComponent(run.variant||"")}`),fetch("/api/corp?days=30")]).then(async rs=>{
+  const [a,b]=await Promise.all([j(rs[0]),j(rs[1])]);
+  if(refCache.runId!==id)return;
+  refCache.siteTimes=a;refCache.corp=b;refCache.loaded=true;renderRefTimes(run);
+ }).catch(()=>{});
 }
 function runningView(run){
  const waves=(window.SITE_DATA[run.anomaly]?.variants||{})[run.variant||"Default"]||[];
@@ -145,6 +198,7 @@ function runningView(run){
    <div class="wave-detail-grid">
     <div class="helper-card wave-composition">
       <div class="helper-head"><div><span class="small-title">Current wave</span><h3>${escapeHtml(w[0])}</h3></div><b>${wave+1}/${waves.length}</b></div>
+      ${window.NpcEwar?.priorityHtml(w[1])||""}
       ${waveRows(w)}
       ${!isTrigger && note?`<div class="wave-note">${escapeHtml(note)}</div>`:""}
     </div>
@@ -166,14 +220,15 @@ function runningView(run){
   </div>
   <div class="run-actions top-run-actions"><button id="pauseBtn" class="secondary">${run.is_paused?"▶ Resume Timer":"⏸ Pause Timer"}</button><button id="completeBtn" class="complete big">✓ Complete Site</button><button id="cancelBtn" class="danger">Delete Test / Cancel</button></div>
  </div>
+ <div id="refTimeBox" class="helper-card ref-time-card"></div>
  <div id="waveBox"></div>`;
- renderWave();
+ renderWave();loadRefTimes(run);
 
  if(timerHandle)clearInterval(timerHandle);
  const authoritativeElapsed=()=>Math.max(0,Math.floor(Number(run.duration_seconds||0)));
  let uiElapsed=authoritativeElapsed(),uiAnchor=performance.now(),uiPaused=!!run.is_paused;
  const currentSeconds=()=>uiPaused?uiElapsed:Math.max(0,uiElapsed+Math.floor((performance.now()-uiAnchor)/1000));
- const drawTimer=()=>{const sec=currentSeconds(),timer=$("#timer");if(!timer)return;timer.textContent=[Math.floor(sec/3600),Math.floor(sec%3600/60),sec%60].map(x=>String(x).padStart(2,"0")).join(":");timer.classList.toggle("paused",uiPaused)};
+ const drawTimer=()=>{const sec=currentSeconds(),timer=$("#timer");if(!timer)return;timer.textContent=[Math.floor(sec/3600),Math.floor(sec%3600/60),sec%60].map(x=>String(x).padStart(2,"0")).join(":");timer.classList.toggle("paused",uiPaused);updateRefDelta(sec)};
  drawTimer();timerHandle=setInterval(drawTimer,250);
  $("#pauseBtn").addEventListener("click",async()=>{
   const b=$("#pauseBtn"),previous={...run},previousElapsed=uiElapsed,previousAnchor=uiAnchor,wasPaused=uiPaused;

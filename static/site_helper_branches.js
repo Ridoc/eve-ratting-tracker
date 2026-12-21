@@ -18,7 +18,7 @@
       out+=`<div class="rat-row ${rare?"rare-row":""}">
         <img class="eve-icon" src="${esc(icon)}" alt="">
         <b>${esc(r[1])}× ${esc(r[2])}</b>
-        <span>${esc(r[3])}</span>
+        <span>${esc(r[3])}</span>${window.NpcEwar?.rowBadgesHtml(r)||""}
       </div>`;
     }
     return out;
@@ -55,7 +55,7 @@
         <div class="wave-detail-grid">
           <div class="helper-card wave-composition">
             <div class="helper-head"><div><span class="small-title">Current group</span><h3>${esc(data.initial.title)}</h3></div></div>
-            ${rowsHtml(data.initial.rows)}
+            ${window.NpcEwar?.priorityHtml(data.initial.rows)||""}${rowsHtml(data.initial.rows)}
           </div>
           <div class="helper-card"><span class="small-title">Branch triggers</span><div class="wave-detail-grid">${choices}</div></div>
         </div>`;
@@ -73,7 +73,7 @@
         </div>
         <div class="wave-progress-card"><div class="wave-progress-head"><span>Branch Progress</span><b>${esc(current[0])}</b></div><div class="wave-stepper">${steps}</div></div>
         <div class="wave-detail-grid">
-          <div class="helper-card wave-composition"><div class="helper-head"><div><span class="small-title">Current branch wave</span><h3>${esc(current[0])}</h3></div></div>${rowsHtml(current[1])}</div>
+          <div class="helper-card wave-composition"><div class="helper-head"><div><span class="small-title">Current branch wave</span><h3>${esc(current[0])}</h3></div></div>${window.NpcEwar?.priorityHtml(current[1])||""}${rowsHtml(current[1])}</div>
           ${triggerHtml(current[2])}
         </div>
         <div class="helper-nav wave-nav"><button id="hhPrev" ${index===0?"disabled":""}>← Previous Wave</button><button id="hhNext" class="good" ${index===max?"disabled":""}>${index===max?"End of Branch":"Next Wave →"}</button></div>`;

@@ -35,11 +35,19 @@ Browse completed sites and sessions, including duration, bounty, ISK/h, bonuses,
 - **Site timer** with pause/resume support and immediate local saving.
 - **Site and variant selection** with an Angel Cartel anomaly catalog covering the available anomaly tiers.
 - **Wave and trigger helper** for supported sites, including site-specific variants where applicable.
+- **Reference time** card while a site runs: your own median/best completed time for that site (per ship and fit), a live "left to / over your median" delta, and corp median lines when corp sharing is on.
+- **EWAR kill-first infrastructure** for the wave helper: renders priority callouts and row badges from `static/npc_ewar_data.js` (only NPCs with a cited source are listed).
+  - Add an NPC: one line in `npc_ewar_data.js` (`'<exact name>':{tags:[...],src:'https://...'}`) with a source that states the EWAR, then bump its `?v=` token in `templates/react.html`.
+  - Add a tag: an `EWAR_TAG_INFO` entry plus a `.ewar-<tag>` rule in `static/stats_wave.css`.
 - **Session tracking** so multiple sites can be grouped into one ratting session.
 - **Income tracking** for bounty, ESS, loot, salvage, sold escalations, escalations run personally, and commander/rare-spawn drops.
 - **Performance dashboard** with session totals, averages, ISK/h trends, recent runs, and best-session performance.
 - **History** with detailed site/session records and editable results.
+  - Filter the site table by text (anomaly, variant, system, ship, fit), site, ship and date range, and sort by Date, System, Anomaly, Ship, Time, Bounty or ISK/hr. Filter and sort state lives in the URL, so views can be bookmarked and the pager keeps them.
+  - **Download CSV** exports every run matching the current filters and sort (not just the visible page) from `/api/history/runs.csv`. Text cells starting with `=`, `+`, `-`, `@`, tab or CR are prefixed with `'` so spreadsheets do not run them as formulas.
+  - TODO: `docs/screenshots/history.webp` predates the filter bar and Ship column and needs to be retaken.
 - **Progression statistics** for site performance, escalation rates, rare spawns, milestones, character SP, and training queue information.
+- **Statistics → Fit by Site** ranks your own ships and fits by average ISK/h at each site, with an on-demand corp comparison.
 - **Background ESI synchronization** so an ESI delay does not stop the active tracker.
 
 ## How to Use
@@ -68,8 +76,8 @@ Corp sharing is **off by default** and opt-in per character, configured in **Set
 
 - When you opt a character in, the **Corp** page becomes visible to other tracker users whose characters are currently in the same player corporation as yours.
 - It shows exactly one corporation per viewer: your Main character's corporation, or — if your Main isn't currently in a player corp or hasn't synced with EVE recently — that of your earliest-connected character who is in a player corporation and has synced recently. There is no corp picker; each account can only ever see its own corp.
-- Shared data is limited to: your character/pilot name, your corporation's name, sites completed, ratting time, bounty ISK, bounty ISK/h, best ISK/h, top site, ship types flown (with per-ship pilot counts and average durations), and ship × site breakdowns — never wallet, ESS, loot/salvage, escalations, rare spawns, notes, or systems/locations.
-- Fit labels are a second, separate opt-in. When enabled, only the label you typed is shared (e.g. "Ishtar - ratting fit") — the EFT fitting text itself is never shared.
+- Shared data is limited to: your character/pilot name, your corporation's name, sites completed, ratting time, bounty ISK, bounty ISK/h, best ISK/h, top site, ship types flown (with per-ship pilot counts and average durations), ship × site breakdowns, and per-site median run durations (with run and pilot counts, never the site variant) — never wallet, ESS, loot/salvage, escalations, rare spawns, notes, or systems/locations.
+- Fit labels are a second, separate opt-in. When enabled, only the label you typed is shared (e.g. "Ishtar - ratting fit") — the EFT fitting text itself is never shared. Fit sharing also shares per-site run counts, average duration and ISK/h for each fit (shown on the **Statistics** page). If you turned fit sharing on before this existed, per-site results stay private until you press "Also share per-site fit stats" in Settings.
 - Characters in an NPC corporation are never shared, and sharing requires an ESI sync within the last ~6 hours to stay live; a character that goes stale drops out of the corp view until it syncs again.
 - Toggling sharing off takes effect immediately. Set `CORP_SHARING_ENABLED=0` to disable the feature for the whole server.
 

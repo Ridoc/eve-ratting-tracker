@@ -197,6 +197,6 @@ def clean_runtime_data(test_app):
         c.execute("UPDATE characters SET remembered_fits_json=NULL,cache_ship_name='Praxis',cache_ship_type_id=NULL WHERE character_id=90000001")
         # BATCH_5 EDIT 6: corp-sharing toggle tests opt the fixture character in/out
         # and set a resolved corporation_id; restore the untouched starting state.
-        c.execute("UPDATE characters SET share_corp_stats=0,share_corp_fits=0,corporation_id=NULL WHERE character_id=90000001")
+        c.execute("UPDATE characters SET share_corp_stats=0,share_corp_fits=0,share_corp_fits_version=0,corporation_id=NULL,last_esi_sync=? WHERE character_id=90000001",("2026-09-05T12:00:00+00:00",))
     yield
 
