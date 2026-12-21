@@ -83,13 +83,15 @@ def test_fit_site_section_ranks_own_data_by_site(page, test_app):
     seed_run(test_app, ships_json=own_ship_json(), bounty=20_000_000, anomaly="Angel Haven", minutes_ago=10)
     seed_run(test_app, ships_json=own_ship_json("no-prop"), bounty=5_000_000, anomaly="Angel Hub", minutes_ago=5)
     goto_statistics(page, days=30)
-    select = page.locator("#fitSiteSelect")
-    expect(select).to_have_value("Angel Haven")
+    expect(page.locator("#fitSiteSelect")).to_have_count(0)
     rows = page.locator(".fit-site-section tbody tr")
-    expect(rows.first).to_contain_text("1")
-    expect(rows.first).to_contain_text("Gila")
-    select.select_option("Angel Hub")
-    expect(page.locator(".fit-site-section tbody tr")).to_contain_text("no-prop")
+    expect(rows).to_have_count(2)
+    expect(rows.nth(0)).to_contain_text("Angel Haven")
+    expect(rows.nth(0)).to_contain_text("Gila")
+    expect(rows.nth(1)).to_contain_text("Angel Hub")
+    expect(rows.nth(1)).to_contain_text("no-prop")
+    # rank restarts at 1 for each site so the sites compare side by side
+    expect(rows.nth(1).locator("td").nth(1)).to_have_text("1")
     expect(page.locator(".progression-periods a", has_text="30 days")).to_have_class(
         "button secondary selected"
     )
@@ -202,8 +204,8 @@ def test_corp_only_site_selectable_with_no_own_rows(page, test_app):
     goto_statistics(page)
     expect(page.locator(".fit-site-section .empty")).to_have_text("No fit × site data for this period yet.")
     page.click("#fitSiteCorpBtn")
-    select = page.locator("#fitSiteSelect")
-    expect(select).to_have_value("Angel Hub")
+    expect(page.locator("#fitSiteSelect")).to_have_count(0)
+    expect(page.locator(".fit-site-section .table-wrap")).to_contain_text("Angel Hub")
     expect(page.locator(".fit-site-section .table-wrap")).to_contain_text("Corp · all pilots")
     expect(page.locator(".fit-site-section .table-wrap")).not_to_contain_text("You")
 

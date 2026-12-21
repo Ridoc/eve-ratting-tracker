@@ -65,16 +65,23 @@ def test_corp_sharing_toggle_defaults_off_and_persists(page, test_app):
 
     toggle.click()
     expect(toggle).to_have_attribute("aria-checked", "true")
-    row = get_character_row(test_app, 90000001)
-    assert row["share_corp_stats"] == 1
+    # the toggle flips optimistically; the server write lands a moment later
+    for _ in range(50):
+        if get_character_row(test_app, 90000001)["share_corp_stats"] == 1:
+            break
+        page.wait_for_timeout(100)
+    assert get_character_row(test_app, 90000001)["share_corp_stats"] == 1
 
     goto_settings(page)
     expect(page.locator("#corp-share-90000001")).to_have_attribute("aria-checked", "true")
 
     page.locator("#corp-share-90000001").click()
     expect(page.locator("#corp-share-90000001")).to_have_attribute("aria-checked", "false")
-    row = get_character_row(test_app, 90000001)
-    assert row["share_corp_stats"] == 0
+    for _ in range(50):
+        if get_character_row(test_app, 90000001)["share_corp_stats"] == 0:
+            break
+        page.wait_for_timeout(100)
+    assert get_character_row(test_app, 90000001)["share_corp_stats"] == 0
 
     goto_settings(page)
     expect(page.locator("#corp-share-90000001")).to_have_attribute("aria-checked", "false")
@@ -377,3 +384,21 @@ def test_corp_page_fit_label_xss_renders_as_text(page, test_app):
     goto_corp(page)
     expect(page.get_by_text(evil)).to_be_visible()
     assert page.evaluate("() => window.__xss") is None
+
+
+def test_corp_page_header_card_does_not_stretch_to_full_screen(page, test_app):
+    body = corp_body(
+        "ok", corporation_id=98000001, corporation_name="Test Corp",
+        summary={"pilots": 1, "sites": 3, "seconds": 5400, "bounty": 300000000, "avg_isk_hr": 200000000},
+        pilots=[{"character_id": 1, "name": "Pilot One", "sites": 3, "seconds": 5400, "bounty": 300000000,
+                 "avg_isk_hr": 200000000, "best_isk_hr": 250000000, "top_site": "Angel Haven", "top_ship": "Ishtar",
+                 "fits": []}],
+        ships=[{"ship_type_id": 1, "ship": "Ishtar", "pilots": 1, "runs": 3, "avg_duration": 1800, "avg_isk_hr": 200000000}],
+        ship_sites=[],
+    )
+    stub_corp(page, body)
+    page.set_viewport_size({"width": 1400, "height": 900})
+    goto_corp(page)
+    expect(page.locator(".corp-page-card h2")).to_have_text("Test Corp")
+    assert page.locator(".corp-page-card").bounding_box()["height"] < 300
+    assert page.locator(".metric-grid").bounding_box()["y"] < 450  # first screen, not a page below

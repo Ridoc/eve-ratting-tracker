@@ -33,3 +33,6 @@
 .toggle-switch:focus-visible{outline:2px solid #18caff;outline-offset:2px}
 .setting-row-error{margin-top:6px;border:1px solid #795f21;background:#241d0d;padding:6px 9px;border-radius:4px;font-size:10px;color:#ffc04f}
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+/* .setting-card gets height:100% from beta_features_v2.css; main-stage is page-tall, so the Corp header card
+   stretched to a full screen and pushed the metrics and tables below the fold. */
+.beta-ui-polish-v2 .setting-card.corp-page-card,.setting-card.corp-page-card{height:auto;min-height:0}

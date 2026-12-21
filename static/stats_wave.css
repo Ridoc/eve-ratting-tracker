@@ -1,5 +1,5 @@
 /* Statistics page (Fit by Site) and later wave-helper additions share this file. */
-.page-statistics .fit-site-section select#fitSiteSelect{margin-bottom:12px}
+.page-statistics .fit-site-section tbody tr.site-group-start td{border-top:2px solid #2c5b82}
 .page-statistics .fit-site-corp{display:flex;align-items:center;gap:12px;margin-top:12px}
 .page-statistics .fit-site-section table{min-width:0;width:100%;table-layout:auto}
 @media(max-width:700px){
