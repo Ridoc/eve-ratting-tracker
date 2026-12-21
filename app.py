@@ -876,7 +876,7 @@ def corp_stats(visible,runs,*,days,now,fits_allowed,fits_sites_allowed=frozenset
             if cid in fits_sites_allowed:
                 site_groups=aggregate_pilot_entries(fit_entries,lambda e:(e["ship_key"],e["fit_label"],e["anomaly"]))
                 for (sk,fl,anomaly),g in site_groups.items():
-                    site_breakdown_by_fit.setdefault((sk,fl),[]).append({"site":anomaly,"runs":g["runs"],"avg_duration":g["avg_duration"],"avg_isk_hr":g["avg_isk_hr"]})
+                    site_breakdown_by_fit.setdefault((sk,fl),[]).append({"site":anomaly,"runs":g["runs"],"avg_duration":g["avg_duration"],"avg_isk":g["avg_isk"],"avg_isk_hr":g["avg_isk_hr"]})
                 for rows_ in site_breakdown_by_fit.values():
                     rows_.sort(key=lambda x:-x["avg_isk_hr"])
             fits=sorted(
@@ -906,7 +906,7 @@ def corp_stats(visible,runs,*,days,now,fits_allowed,fits_sites_allowed=frozenset
     site_groups=aggregate_pilot_entries(ship_entries,lambda e:(e["ship_key"],e["anomaly"]))
     ship_sites=sorted(
         [{"ship_type_id":ship_type_by_key.get(k[0]),"ship":ship_name_by_key.get(k[0]),"site":k[1],
-          "pilots":g["pilots"],"runs":g["runs"],"avg_duration":g["avg_duration"],"avg_isk_hr":g["avg_isk_hr"]}
+          "pilots":g["pilots"],"runs":g["runs"],"avg_duration":g["avg_duration"],"avg_isk":g["avg_isk"],"avg_isk_hr":g["avg_isk_hr"]}
          for k,g in site_groups.items()],
         key=lambda x:(-x["avg_isk_hr"],x["ship"] or "",x["site"] or ""),
     )
@@ -1927,7 +1927,7 @@ def fit_site_performance(days=30,*,runs=None,names_by_cid=None):
     groups=aggregate_pilot_entries(entries,lambda e:(e["ship_key"],e.get("fit_label"),e["anomaly"]))
     ship_info={e["ship_key"]:(e.get("ship"),e.get("ship_type_id")) for e in entries}
     out=[{"ship_key":k[0],"ship_type_id":ship_info[k[0]][1],"ship":ship_info[k[0]][0],"fit_label":k[1],"anomaly":k[2],
-          "runs":g["runs"],"pilots":g["pilots"],"avg_duration":g["avg_duration"],"avg_isk_hr":g["avg_isk_hr"],
+          "runs":g["runs"],"pilots":g["pilots"],"avg_duration":g["avg_duration"],"avg_isk":g["avg_isk"],"avg_isk_hr":g["avg_isk_hr"],
           "best_isk_hr":g["best_isk_hr"]} for k,g in groups.items()]
     return sorted(out,key=lambda x:(x["anomaly"] or "",-x["avg_isk_hr"],x["ship"] or "",x["fit_label"] or ""))
 

@@ -612,3 +612,18 @@ def test_ewar_shipped_data_shows_on_angel_haven_wave(page, test_app):
     expect(row.locator(".ewar-badge.ewar-paint")).to_have_count(1)
     open_wave(page, 0)
     expect(page.locator("#waveBox .ewar-priority")).to_have_count(0)
+
+
+def test_fit_site_table_shows_isk_per_run_and_all_sites_without_dropdown(page, test_app):
+    seed_run(test_app, ships_json=own_ship_json(), bounty=36_000_000, anomaly="Angel Haven", minutes_ago=20)
+    seed_run(test_app, ships_json=own_ship_json(), bounty=20_000_000, anomaly="Angel Haven", minutes_ago=10)
+    seed_run(test_app, ships_json=own_ship_json("no-prop"), bounty=5_000_000, anomaly="Angel Hub", minutes_ago=5)
+    goto_statistics(page, days=30)
+    expect(page.locator("select")).to_have_count(0)
+    heads = page.locator(".fit-site-section thead th")
+    for h in ["Site", "Ship", "ISK/run", "Avg ISK/h"]:
+        expect(heads.filter(has_text=h).first).to_be_visible()
+    expect(page.locator(".fit-site-section tbody tr")).to_have_count(2)
+    expect(page.locator(".fit-site-section tbody")).to_contain_text("Angel Haven")
+    expect(page.locator(".fit-site-section tbody")).to_contain_text("Angel Hub")
+    expect(page.locator('.fit-site-section tbody td[data-label="ISK/run"]').first).not_to_have_text("—")

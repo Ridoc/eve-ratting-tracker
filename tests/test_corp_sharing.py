@@ -890,14 +890,14 @@ OUTPUT_KEY_WHITELIST = {
     "summary.pilots", "summary.sites", "summary.seconds", "summary.bounty", "summary.avg_isk_hr",
     "ships.ship_type_id", "ships.ship", "ships.pilots", "ships.runs", "ships.avg_duration", "ships.avg_isk_hr",
     "ship_sites.ship_type_id", "ship_sites.ship", "ship_sites.site", "ship_sites.pilots", "ship_sites.runs",
-    "ship_sites.avg_duration", "ship_sites.avg_isk_hr",
+    "ship_sites.avg_duration", "ship_sites.avg_isk_hr", "ship_sites.avg_isk",
     # BATCH_1 (plan-spec-stats-corp-wave-enhancements.yaml) DESIGN.CORP_FIT_SITE:
     # pilots[].fits[] gains a nested site_breakdown list. fit_label must never
     # appear inside it (SHARED_FILE_RULES.CORP_FIT_SITE / the FIT_RULE still
     # holds), which is exactly why it is not in this whitelist.
     "pilots.fits.site_breakdown",
     "pilots.fits.site_breakdown.site", "pilots.fits.site_breakdown.runs",
-    "pilots.fits.site_breakdown.avg_duration", "pilots.fits.site_breakdown.avg_isk_hr",
+    "pilots.fits.site_breakdown.avg_duration", "pilots.fits.site_breakdown.avg_isk_hr", "pilots.fits.site_breakdown.avg_isk",
     # BATCH_4 (plan-spec-stats-corp-wave-enhancements.yaml) DESIGN.SITE_TIMES.corp: per-site
     # median run durations. 'variant' must never appear, so it is deliberately absent here.
     "site_times", "site_times.site", "site_times.runs", "site_times.pilots", "site_times.median_duration",
@@ -956,7 +956,7 @@ def test_n16_output_key_whitelist_is_a_strict_subset(isolated, monkeypatch):
 
     pilot = next(p for p in body["pilots"] if p["character_id"] == 1001)
     fit = next(f for f in pilot["fits"] if f["fit_label"] == "FIT-A-GILA")
-    assert fit["site_breakdown"] == [{"site": "Angel Haven", "runs": 1, "avg_duration": pytest.approx(600, rel=1e-3), "avg_isk_hr": pytest.approx(36_000_000, rel=1e-3)}]
+    assert fit["site_breakdown"] == [{"site": "Angel Haven", "runs": 1, "avg_duration": pytest.approx(600, rel=1e-3), "avg_isk": pytest.approx(6_000_000, rel=1e-3), "avg_isk_hr": pytest.approx(36_000_000, rel=1e-3)}]
     assert "fit_label" not in json.dumps(fit["site_breakdown"][0])  # FIT_RULE still holds inside site_breakdown
 
 
