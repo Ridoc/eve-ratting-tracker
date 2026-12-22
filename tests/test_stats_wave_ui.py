@@ -446,12 +446,20 @@ def require_ewar(page):
     """Fail on the missing contract itself, not on a downstream timeout."""
     assert page.evaluate("typeof window.NpcEwar") == "object", "window.NpcEwar is not defined"
     assert page.evaluate("typeof window.EWAR_TAG_INFO") == "object", "window.EWAR_TAG_INFO is not defined"
-    assert page.evaluate("typeof window.NPC_EWAR_TAGS") == "object", "window.NPC_EWAR_TAGS is not defined"
+    assert page.evaluate("typeof window.WAVE_EWAR") == "object", "window.WAVE_EWAR is not defined"
 
 
-def inject_ewar(page, tags):
+SITE = "Angel Haven"
+W1_ROW = "Arch Gistii Impaler / Raider / Hunter"
+BS_ROW = "Gist Cherubim / Seraphim"
+
+
+def inject_ewar(page, waves):
+    """waves: {wave title: {row names: [tags]}} for the reference Rock Haven variant."""
     require_ewar(page)
-    page.evaluate("t => { window.NPC_EWAR_TAGS = t }", tags)
+    page.evaluate(
+        "([site, variant, waves, src]) => { window.WAVE_EWAR = {[site]: {[variant]: waves}}; window.EWAR_SOURCES = {[site]: src} }",
+        [SITE, REF_VARIANT, waves, EWAR_SRC_A])
 
 
 def open_wave(page, index):
@@ -470,46 +478,50 @@ def test_ewar_expand_names(page, test_app):
     assert expand("Sentry Angel II") == ["Sentry Angel II"]
 
 
-def test_ewar_priority_callout_and_row_badges_on_angel_haven_wave(page, test_app):
-    inject_ewar(page, {
-        "Arch Gistii Hunter": {"tags": ["web", "scram"], "src": EWAR_SRC_A},
-        "Gist Seraphim": {"tags": ["paint"], "src": EWAR_SRC_B},
-    })
+def test_ewar_tags_apply_only_to_the_wave_they_are_listed_for(page, test_app):
+    inject_ewar(page, {"1st Reinforcement": {W1_ROW: ["web", "scram"], BS_ROW: ["paint"]}})
     start_ref_site(page)
-    open_wave(page, 1)  # 1st Reinforcement
+    open_wave(page, 1)
     priority = page.locator("#waveBox .ewar-priority")
     expect(priority).to_have_count(1)
     names = priority.locator("ol li b").all_inner_texts()
-    assert names == ["Arch Gistii Hunter", "Gist Seraphim"]
-    hunter_row = page.locator("#waveBox .rat-row", has_text="Arch Gistii Impaler")
-    expect(hunter_row.locator(".ewar-badge.ewar-scram")).to_have_count(1)
-    expect(hunter_row.locator(".ewar-badge.ewar-web")).to_have_count(1)
-    seraphim_row = page.locator("#waveBox .rat-row", has_text="Gist Cherubim")
-    expect(seraphim_row.locator(".ewar-badge.ewar-paint")).to_have_count(1)
-    expect(seraphim_row.locator(".ewar-badge.ewar-scram")).to_have_count(0)
+    assert names == ["Arch Gistii Hunter", "Arch Gistii Impaler", "Arch Gistii Raider", "Gist Cherubim", "Gist Seraphim"]
+    row = page.locator("#waveBox .rat-row", has_text="Arch Gistii Impaler")
+    expect(row.locator(".ewar-badge.ewar-scram")).to_have_count(1)
+    expect(row.locator(".ewar-badge.ewar-web")).to_have_count(1)
+    expect(page.locator("#waveBox .rat-row", has_text="Gist Cherubim").locator(".ewar-badge.ewar-paint")).to_have_count(1)
+    # same battleship row exists in the next wave and must stay untagged there
+    open_wave(page, 2)
+    expect(page.locator("#waveBox .ewar-priority")).to_have_count(0)
+    expect(page.locator("#waveBox .ewar-badge")).to_have_count(0)
 
 
 def test_ewar_unknown_tag_ignored_and_links_are_safe(page, test_app):
-    inject_ewar(page, {
-        "Arch Gistii Hunter": {"tags": ["web", "bogus"], "src": EWAR_SRC_A},
-        "Gist Seraphim": {"tags": ["paint"], "src": "javascript:alert(1)"},
-    })
+    inject_ewar(page, {"1st Reinforcement": {W1_ROW: ["web", "bogus"], BS_ROW: ["paint"]}})
+    page.evaluate("window.EWAR_SOURCES = {'Angel Haven': 'javascript:alert(1)'}")
     start_ref_site(page)
     open_wave(page, 1)
     expect(page.locator("#waveBox .rat-row .ewar-badge.ewar-web")).to_have_count(1)
     assert page.locator("#waveBox .ewar-badge.ewar-bogus").count() == 0
     assert "bogus" not in page.locator("#waveBox .ewar-priority").inner_text().lower()
+    assert page.locator("#waveBox a[href^='javascript']").count() == 0
+    assert page.locator("#waveBox .ewar-source a").count() == 0
+
+
+def test_ewar_source_link_is_rendered_safely(page, test_app):
+    inject_ewar(page, {"1st Reinforcement": {W1_ROW: ["web"]}})
+    start_ref_site(page)
+    open_wave(page, 1)
     links = page.locator("#waveBox .ewar-source a")
     hrefs = links.evaluate_all("els => els.map(a => a.getAttribute('href'))")
     assert hrefs == [EWAR_SRC_A]
-    assert page.locator("#waveBox a[href^='javascript']").count() == 0
     expect(links.first).to_have_attribute("rel", "noopener noreferrer")
     expect(links.first).to_have_attribute("target", "_blank")
 
 
-def test_ewar_name_key_is_escaped(page, test_app):
-    inject_ewar(page, {XSS_PAYLOAD: {"tags": ["scram"], "src": EWAR_SRC_A}})
-    rows = [["frigate", "1", "Frigate", XSS_PAYLOAD]]
+def test_ewar_name_is_escaped(page, test_app):
+    require_ewar(page)
+    rows = [["frigate", "1", "Frigate", XSS_PAYLOAD, ["scram"], EWAR_SRC_A]]
     html = page.evaluate("r => window.NpcEwar.priorityHtml(r)", rows)
     assert "<img" not in html
     assert "&lt;img" in html
@@ -521,32 +533,21 @@ def test_ewar_name_key_is_escaped(page, test_app):
 
 
 def test_ewar_priority_list_sorted_by_min_tag_priority_then_name(page, test_app):
-    inject_ewar(page, {
-        "Gist Seraphim": {"tags": ["paint"], "src": EWAR_SRC_B},
-        "Arch Gistii Raider": {"tags": ["web"], "src": EWAR_SRC_A},
-        "Arch Gistii Hunter": {"tags": ["web", "scram"], "src": EWAR_SRC_A},
-        "Arch Gistii Impaler": {"tags": ["web"], "src": EWAR_SRC_A},
-        "Gist Cherubim": {"tags": ["bogus"], "src": EWAR_SRC_B},
-    })
+    require_ewar(page)
+    page.evaluate("window.WAVE_EWAR = {}")
     rows = [
-        ["frigate", "3", "Elite Frigate", "Arch Gistii Impaler / Raider / Hunter"],
-        ["battleship", "3", "Battleship", "Gist Cherubim / Seraphim"],
+        ["frigate", "3", "Elite Frigate", "Arch Gistii Impaler / Raider / Hunter", ["web", "scram"], EWAR_SRC_A],
+        ["battleship", "3", "Battleship", "Gist Cherubim / Seraphim", ["paint"], EWAR_SRC_B],
+        ["battleship", "1", "Battleship", "Gist Throne", ["bogus"], EWAR_SRC_B],
     ]
-    assert page.evaluate("r => window.NpcEwar.priorityList(r)", rows) == [
-        "Arch Gistii Hunter", "Arch Gistii Impaler", "Arch Gistii Raider", "Gist Seraphim"]
-
-
-def test_ewar_hidden_hideaway_rows_show_badges(page, test_app):
-    inject_ewar(page, {"Frigate class": {"tags": ["scram"], "src": EWAR_SRC_A}})
-    start_ref_site(page, anomaly=HIDEAWAY, variant="Default")
-    expect(page.locator("#waveBox")).to_contain_text("Branching site helper")
-    row = page.locator("#waveBox .rat-row", has_text="Frigate class")
-    expect(row.locator(".ewar-badge.ewar-scram")).to_have_count(1)
+    got = page.evaluate("r => window.NpcEwar.priorityList(r)", rows)
+    assert got == ["Arch Gistii Hunter", "Arch Gistii Impaler", "Arch Gistii Raider", "Gist Cherubim", "Gist Seraphim"]
+    assert "Gist Throne" not in got
 
 
 def test_ewar_empty_table_renders_nothing(page, test_app):
     require_ewar(page)
-    page.evaluate("window.NPC_EWAR_TAGS = {}")
+    page.evaluate("window.WAVE_EWAR = {}")
     start_ref_site(page)
     expect(page.locator("#waveBox .wave-composition")).to_be_visible()
     steps = page.locator(".wave-step").count()
@@ -576,40 +577,39 @@ def test_ewar_script_aborted_wave_helper_still_renders(page, test_app):
     assert errors == []
 
 
-SHIPPED_EWAR_KEYS = ["Arch Gistum Breaker", "Arch Gistum Defeater", "Arch Gistum Smasher"]
-
-
 def test_ewar_shipped_data_contract(page, test_app):
+    """Every shipped tag must point at a real wave row; a stale key would silently show nothing."""
     require_ewar(page)
     res = page.evaluate("""() => {
-        const rows = [];
-        Object.values(window.SITE_DATA).forEach(s => Object.values(s.variants || {}).forEach(v => v.forEach(w => rows.push(...w[1]))));
-        Object.values(window.HIDDEN_HIDEAWAY_BRANCHES || {}).forEach(b => {
-            (b.initial ? b.initial.rows || [] : []).forEach(r => rows.push(r));
-            (b.waves || []).forEach(w => rows.push(...w[1]));
+        const bad = [], badTag = [], badSrc = [];
+        Object.entries(window.WAVE_EWAR).forEach(([site, vs]) => {
+            if (!String((window.EWAR_SOURCES || {})[site] || '').startsWith('https://')) badSrc.push(site);
+            Object.entries(vs).forEach(([variant, ws]) => Object.entries(ws).forEach(([wave, rows]) => {
+                const w = ((window.SITE_DATA[site] || {variants: {}}).variants[variant] || []).find(x => x[0] === wave);
+                Object.entries(rows).forEach(([names, tags]) => {
+                    if (!w || !w[1].some(r => r[3] === names)) bad.push([site, variant, wave, names]);
+                    tags.forEach(t => { if (!(t in window.EWAR_TAG_INFO)) badTag.push([site, wave, t]) });
+                });
+            }));
         });
-        const known = new Set();
-        rows.forEach(r => window.NpcEwar.expandNames(r[3]).forEach(n => known.add(n)));
-        const t = window.NPC_EWAR_TAGS;
-        return {
-            keys: Object.keys(t).sort(),
-            orphan: Object.keys(t).filter(k => !known.has(k)),
-            badTag: Object.keys(t).filter(k => t[k].tags.some(x => !(x in window.EWAR_TAG_INFO))),
-            badSrc: Object.keys(t).filter(k => !String(t[k].src).startsWith('https://')),
-        };
+        return {bad, badTag, badSrc, n: Object.keys(window.WAVE_EWAR).length};
     }""")
-    assert res["keys"] == SHIPPED_EWAR_KEYS
-    assert res["orphan"] == [] and res["badTag"] == [] and res["badSrc"] == []
+    assert res["bad"] == [] and res["badTag"] == [] and res["badSrc"] == []
+    assert res["n"] >= 10
 
 
-def test_ewar_shipped_data_shows_on_angel_haven_wave(page, test_app):
+def test_ewar_shipped_rock_haven_paints_on_3rd_and_4th_reinforcement(page, test_app):
     start_ref_site(page)
-    open_wave(page, 4)  # 4th Reinforcement
-    priority = page.locator("#waveBox .ewar-priority")
-    expect(priority).to_have_count(1)
-    assert priority.locator("ol li b").all_inner_texts() == SHIPPED_EWAR_KEYS
-    row = page.locator("#waveBox .rat-row", has_text="Arch Gistum Defeater")
-    expect(row.locator(".ewar-badge.ewar-paint")).to_have_count(1)
+    # wiki: Arch Gistii Nomad/Ruffian (3rd) and Arch Gistum cruisers (4th) both carry a target painter
+    open_wave(page, 3)
+    assert page.locator("#waveBox .ewar-priority ol li b").all_inner_texts() == ["Arch Gistii Nomad", "Arch Gistii Ruffian"]
+    expect(page.locator("#waveBox .rat-row", has_text="Arch Gistii Nomad").locator(".ewar-badge.ewar-paint")).to_have_count(1)
+    open_wave(page, 4)
+    assert page.locator("#waveBox .ewar-priority ol li b").all_inner_texts() == [
+        "Arch Gistum Breaker", "Arch Gistum Defeater", "Arch Gistum Smasher"]
+    open_wave(page, 2)  # warp disruptor + web, no painter
+    expect(page.locator("#waveBox .ewar-priority .ewar-point").first).to_be_visible()
+    expect(page.locator("#waveBox .ewar-priority .ewar-paint")).to_have_count(0)
     open_wave(page, 0)
     expect(page.locator("#waveBox .ewar-priority")).to_have_count(0)
 
