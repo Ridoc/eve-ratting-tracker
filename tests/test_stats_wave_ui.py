@@ -595,7 +595,7 @@ def test_ewar_shipped_data_contract(page, test_app):
         return {bad, badTag, badSrc, n: Object.keys(window.WAVE_EWAR).length};
     }""")
     assert res["bad"] == [] and res["badTag"] == [] and res["badSrc"] == []
-    assert res["n"] >= 10
+    assert res["n"] >= 14  # 15 Angel sites + the other factions
 
 
 def test_ewar_shipped_rock_haven_paints_on_3rd_and_4th_reinforcement(page, test_app):
@@ -643,3 +643,27 @@ def test_level_9_10_wave_data_matches_wiki_rows(page, test_app):
                            ["0–1", "Titan", "Angel Domination Titan"]]
     assert res["gasInit"] == [["2–4", "Battleship", "Gist Cherubim / Seraphim"], ["2–4", "Battleship", "Gist Malakim / Throne"]]
     assert res["sanctum"] == ["Initial Defenders", "First Wave", "Second Wave", "Third Wave", "Fourth Wave · Final"]
+
+
+def test_other_faction_level_9_10_sites_shipped_from_wiki(page, test_app):
+    """Blood/Guristas/Sansha/Serpentis Haven + Sanctum: every variant has waves (Serpentis Sanctum Type 2 is an
+    intentional stub: the wiki page is incomplete) and each site links its wiki page."""
+    res = page.evaluate("""() => {
+        const sites = ['Blood Haven','Blood Sanctum','Guristas Haven','Guristas Sanctum','Sansha Haven','Sansha Sanctum',
+            'Sansha Forsaken Sanctum','Serpentis Haven','Serpentis Sanctum','Serpentis Forsaken Sanctum'];
+        const empty = [], missing = [];
+        sites.forEach(s => {
+            const d = window.SITE_DATA[s]; if (!d) { missing.push(s); return; }
+            if (JSON.stringify(Object.keys(d.variants)) !== JSON.stringify(window.VARIANTS[s])) missing.push(s + ' variants');
+            Object.entries(d.variants).forEach(([v, ws]) => { if (!ws.length) empty.push(s + ' / ' + v); });
+        });
+        const find = (s, v, w) => window.SITE_DATA[s].variants[v].find(x => x[0] === w);
+        return {missing, empty,
+            src: window.EWAR_SOURCES['Serpentis Sanctum'],
+            serpScram: (window.WAVE_EWAR['Serpentis Sanctum']['Type 1'] || {}),
+            rock5: find('Blood Haven', 'Rock Haven · Pirate Gate', 'Fifth')[1].map(r => r[0])};
+    }""")
+    assert res["missing"] == []
+    assert res["empty"] == ["Serpentis Sanctum / Type 2 · wiki incomplete"]
+    assert res["src"] == "https://wiki.eveuniversity.org/Serpentis_Sanctum"
+    assert any("scram" in t for rows in res["serpScram"].values() for t in rows.values())

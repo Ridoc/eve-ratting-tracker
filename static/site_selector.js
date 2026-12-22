@@ -29,6 +29,36 @@
         {label:"Haven",anomaly:"Angel Haven",tier:9,level:null,found:"Null"},
         {label:"Sanctum",anomaly:"Angel Sanctum",tier:10,level:1,found:"Null"}
       ]
+    },
+    "Blood Raiders":{
+      label:"Blood Raiders",
+      sites:[
+        {label:"Haven",anomaly:"Blood Haven",tier:9,level:null,found:"Null"},
+        {label:"Sanctum",anomaly:"Blood Sanctum",tier:10,level:1,found:"Null"}
+      ]
+    },
+    "Guristas":{
+      label:"Guristas",
+      sites:[
+        {label:"Haven",anomaly:"Guristas Haven",tier:9,level:null,found:"Null"},
+        {label:"Sanctum",anomaly:"Guristas Sanctum",tier:10,level:1,found:"Null"}
+      ]
+    },
+    "Sansha's Nation":{
+      label:"Sansha's Nation",
+      sites:[
+        {label:"Haven",anomaly:"Sansha Haven",tier:9,level:null,found:"Null"},
+        {label:"Sanctum",anomaly:"Sansha Sanctum",tier:10,level:1,found:"Null"},
+        {label:"Forsaken Sanctum",anomaly:"Sansha Forsaken Sanctum",tier:10,level:3,found:"Null"}
+      ]
+    },
+    "Serpentis":{
+      label:"Serpentis",
+      sites:[
+        {label:"Haven",anomaly:"Serpentis Haven",tier:9,level:null,found:"Null"},
+        {label:"Sanctum",anomaly:"Serpentis Sanctum",tier:10,level:1,found:"Null"},
+        {label:"Forsaken Sanctum",anomaly:"Serpentis Forsaken Sanctum",tier:10,level:3,found:"Null"}
+      ]
     }
   };
 
@@ -52,8 +82,8 @@
 
   function artFamily(site){
     const anomaly=site?.anomaly||"";
-    if(anomaly==="Angel Sanctum")return "sanctum";
-    if(anomaly==="Angel Haven")return "haven";
+    if(/Sanctum$/.test(anomaly))return "sanctum";
+    if(/Haven$/.test(anomaly))return "haven";
     if(anomaly.includes("Hideaway"))return "hideaway";
     if(anomaly==="Angel Burrow"||anomaly==="Angel Refuge"||anomaly.includes("Den"))return "den";
     return "hub";
@@ -279,7 +309,7 @@
     if(!modal||!backdrop)return;
     modal.className="modal site-picker-modal";
     modal.innerHTML=`<div class="modal-head site-picker-head"><div><span class="eyebrow">SITE CATALOG</span><h2>Choose Site</h2><p class="hint">Quickly select the anomaly you want to run. Favorites stay at the top.</p></div><button id="closeSitePicker" class="icon-btn" aria-label="Close">×</button></div>
-      <div class="site-picker-toolbar"><span class="site-search-icon">⌕</span><input id="siteSearch" autocomplete="off" placeholder="Search sites..." aria-label="Search sites"><button type="button" id="clearSiteSearch" class="tiny secondary">Clear</button><span class="site-faction-pill">Angel Cartel</span></div>
+      <div class="site-picker-toolbar"><span class="site-search-icon">⌕</span><input id="siteSearch" autocomplete="off" placeholder="Search sites..." aria-label="Search sites"><button type="button" id="clearSiteSearch" class="tiny secondary">Clear</button><span class="site-faction-pill">All factions</span></div>
       <div class="site-picker-layout"><div id="sitePickerList" class="site-picker-list"></div><aside id="sitePickerDetail" class="site-picker-detail"></aside></div>`;
     if(window.TRACKER_MODAL?.show)window.TRACKER_MODAL.show(closePicker,"site-picker-modal");
     else backdrop.classList.remove("hidden");

@@ -26,6 +26,13 @@ EXPECTED_ANGEL_ANOMALIES = [
     "Angel Haven",
     "Angel Sanctum",
 ]
+# Level 9-10 sites of the other factions, from the EVE University wiki
+EXPECTED_OTHER_L9_10 = {
+    "Blood Haven": (9, None), "Blood Sanctum": (10, 1),
+    "Guristas Haven": (9, None), "Guristas Sanctum": (10, 1),
+    "Sansha Haven": (9, None), "Sansha Sanctum": (10, 1), "Sansha Forsaken Sanctum": (10, 3),
+    "Serpentis Haven": (9, None), "Serpentis Sanctum": (10, 1), "Serpentis Forsaken Sanctum": (10, 3),
+}
 
 
 def _backend_anomalies():
@@ -41,7 +48,7 @@ def _backend_anomalies():
 
 
 def test_angel_catalog_matches_backend_and_faction_selector():
-    assert _backend_anomalies() == EXPECTED_ANGEL_ANOMALIES
+    assert _backend_anomalies() == EXPECTED_ANGEL_ANOMALIES + list(EXPECTED_OTHER_L9_10)
     source = Path("static/site_selector.js").read_text(encoding="utf-8")
     for anomaly in EXPECTED_ANGEL_ANOMALIES:
         assert f'anomaly:"{anomaly}"' in source
@@ -91,8 +98,20 @@ def test_angel_catalog_matches_backend_and_faction_selector():
 
     # Family routing must stay deterministic and the old generic Tracker artwork
     # must not be used by the Site Catalog preview anymore.
-    assert 'if(anomaly==="Angel Sanctum")return "sanctum"' in source
-    assert 'if(anomaly==="Angel Haven")return "haven"' in source
+    assert 'if(/Sanctum$/.test(anomaly))return "sanctum"' in source
+    assert 'if(/Haven$/.test(anomaly))return "haven"' in source
     assert 'if(anomaly.includes("Hideaway"))return "hideaway"' in source
     assert 'anomaly.includes("Den"))return "den"' in source
     assert "art_tracker.webp" not in source
+
+
+def test_other_faction_level_9_10_sites_in_picker_and_shipped_data():
+    source = Path("static/site_selector.js").read_text(encoding="utf-8")
+    for anomaly, (tier, level) in EXPECTED_OTHER_L9_10.items():
+        level_src = "null" if level is None else str(level)
+        assert f'anomaly:"{anomaly}",tier:{tier},level:{level_src}' in source
+    data = Path("static/site_data_l9_10.js").read_text(encoding="utf-8")
+    for anomaly in EXPECTED_OTHER_L9_10:
+        assert f'"{anomaly}":{{variants:' in data
+    page = Path("templates/react.html").read_text(encoding="utf-8")
+    assert "site_data_l9_10.js" in page and "npc_ewar_data_l9_10.js" in page

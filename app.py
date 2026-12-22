@@ -47,7 +47,11 @@ ANOMALIES=[
 "Angel Rally Point","Angel Hidden Rally Point","Angel Forsaken Rally Point","Angel Forlorn Rally Point",
 "Angel Port",
 "Angel Hub","Angel Hidden Hub","Angel Forsaken Hub","Angel Forlorn Hub",
-"Angel Haven","Angel Sanctum"
+"Angel Haven","Angel Sanctum",
+"Blood Haven","Blood Sanctum",
+"Guristas Haven","Guristas Sanctum",
+"Sansha Haven","Sansha Sanctum","Sansha Forsaken Sanctum",
+"Serpentis Haven","Serpentis Sanctum","Serpentis Forsaken Sanctum"
 ]
 ESCALATIONS={
 "Angel Hub":["Cartel Prisoner Retention","Angel Capital Staging","Angel Shielded Starbase"],
@@ -55,7 +59,14 @@ ESCALATIONS={
 "Angel Forsaken Hub":["Angel Domination Fleet Staging Point","Angel Capital Staging","Angel Occupied Mine"],
 "Angel Forlorn Hub":["Angel Domination Fleet Staging Point","Angel Shielded Starbase","Angel Occupied Mine"],
 "Angel Haven":["Angel Cartel Naval Shipyard","Angel Capital Staging","Angel Shielded Starbase","Angel Occupied Mine"],
-"Angel Sanctum":["Angel Shielded Starbase","Angel Capital Staging","Angel Naval Shipyard","Angel Occupied Mine"]}
+"Angel Sanctum":["Angel Shielded Starbase","Angel Capital Staging","Angel Naval Shipyard","Angel Occupied Mine"],
+"Blood Haven":["Blood Raider Naval Shipyard"],
+"Blood Sanctum":["Blood Raider Naval Shipyard"],
+"Guristas Haven":["The Maze"],
+"Guristas Sanctum":["The Maze"],
+"Serpentis Haven":["Serpentis Fleet Shipyard"],
+"Serpentis Sanctum":["Serpentis Fleet Shipyard"],
+"Serpentis Forsaken Sanctum":["Serpentis Fleet Shipyard"]}
 
 app=FastAPI(title="EVE Ratting Tracker",version=APP_VERSION)
 app.mount("/static",StaticFiles(directory=BASE_DIR/"static"),name="static")
