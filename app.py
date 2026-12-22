@@ -218,7 +218,7 @@ def init_db():
         ensure_col(c,"oauth_states","code_verifier TEXT")
         for d in ["variant TEXT","session_id BIGINT","escalation_name TEXT","escalation_status TEXT","escalation_sale_value DOUBLE PRECISION DEFAULT 0","rare_spawn_type TEXT","rare_spawn_name TEXT","rare_spawn_value DOUBLE PRECISION DEFAULT 0","paused_at TEXT","paused_seconds DOUBLE PRECISION DEFAULT 0","esi_synced_at TEXT"]:
             ensure_col(c,"runs",d if USE_POSTGRES else d.replace("BIGINT","INTEGER").replace("DOUBLE PRECISION","REAL"))
-        for d in ["cache_system_name TEXT","cache_ship_name TEXT","last_esi_sync TEXT","character_role TEXT DEFAULT 'alt'","connected INTEGER DEFAULT 1"]:
+        for d in ["cache_system_name TEXT","cache_ship_name TEXT","cache_region_name TEXT","last_esi_sync TEXT","character_role TEXT DEFAULT 'alt'","connected INTEGER DEFAULT 1"]:
             ensure_col(c,"characters",d)
         ensure_col(c,"runs","bounty_split_json TEXT")
         for d in ["cache_ship_type_id BIGINT","remembered_fits_json TEXT"]:
@@ -566,13 +566,17 @@ async def sync_character(cid):
     skills=await esi_get(f"/characters/{cid}/skills/",tok)
     queue=await esi_get(f"/characters/{cid}/skillqueue/",tok)
     journal=await esi_get(f"/characters/{cid}/wallet/journal/",tok)
-    cache_system=None; cache_ship=None; cache_ship_type_id=None; cache_security=None; affiliation=None; location_updated=None
+    cache_system=None; cache_region=None; cache_ship=None; cache_ship_type_id=None; cache_security=None; affiliation=None; location_updated=None
     try:
         loc=await esi_get(f"/characters/{cid}/location/",tok)
         system=await esi_get(f"/universe/systems/{int(loc['solar_system_id'])}/")
         cache_system=system.get("name")
         cache_security=system.get("security_status")
         location_updated=iso()
+        try:  # region drives the site picker's faction preselect; a failure here must not lose the system/security cache
+            const=await esi_get(f"/universe/constellations/{int(system['constellation_id'])}/")
+            cache_region=(await esi_get(f"/universe/regions/{int(const['region_id'])}/")).get("name")
+        except Exception:pass
     except:pass
     try:
         sh=await esi_get(f"/characters/{cid}/ship/",tok)
@@ -595,7 +599,7 @@ async def sync_character(cid):
     except Exception:pass
     synced=iso()
     with db() as c:
-        c.execute("UPDATE characters SET cache_system_name=?,cache_security=?,cache_affiliation=?,location_updated_at=? WHERE character_id=? AND user_id=?",(cache_system,cache_security,affiliation,location_updated,cid,user_id()))
+        c.execute("UPDATE characters SET cache_system_name=?,cache_region_name=?,cache_security=?,cache_affiliation=?,location_updated_at=? WHERE character_id=? AND user_id=?",(cache_system,cache_region,cache_security,affiliation,location_updated,cid,user_id()))
         c.execute(f"INSERT INTO skill_snapshots(user_id,character_id,captured_at,total_sp,skills_json,queue_json) VALUES({user_id()},?,?,?,?,?)",(cid,synced,int(skills.get("total_sp",0)),json.dumps(skills.get("skills",[])),json.dumps(queue)))
         c.execute(f"UPDATE characters SET cache_system_name=COALESCE(?,cache_system_name),cache_ship_name=COALESCE(?,cache_ship_name),cache_ship_type_id=COALESCE(?,cache_ship_type_id),last_esi_sync=?,corporation_id=COALESCE(?,corporation_id),corporation_checked_at=COALESCE(?,corporation_checked_at) WHERE characters.user_id={user_id()} AND character_id=?",(cache_system,cache_ship,cache_ship_type_id,synced,new_corp_id,corp_checked,cid))
         for j in journal:
@@ -1217,10 +1221,10 @@ def session_performance(days=30):
 
 def main_hud():
     with db() as c:
-        row=c.execute("SELECT ch.name,ch.cache_system_name,ch.cache_security,ch.cache_affiliation,ch.location_updated_at FROM characters ch JOIN users u ON u.id=ch.user_id AND u.primary_character_id=ch.character_id WHERE ch.user_id=? AND ch.connected=1",(user_id(),)).fetchone()
+        row=c.execute("SELECT ch.name,ch.cache_system_name,ch.cache_region_name,ch.cache_security,ch.cache_affiliation,ch.location_updated_at FROM characters ch JOIN users u ON u.id=ch.user_id AND u.primary_character_id=ch.character_id WHERE ch.user_id=? AND ch.connected=1",(user_id(),)).fetchone()
     if not row:return {"system_name":None,"security_class":None,"affiliation":None}
     sec=row["cache_security"]
-    return {"character_name":row["name"],"system_name":row["cache_system_name"],"security":sec,"security_class":("High Sec" if sec>=0.45 else "Low Sec" if sec>0 else "Null Sec") if sec is not None else None,"affiliation":row["cache_affiliation"],"updated_at":row["location_updated_at"]}
+    return {"character_name":row["name"],"system_name":row["cache_system_name"],"region_name":row["cache_region_name"],"security":sec,"security_class":("High Sec" if sec>=0.45 else "Low Sec" if sec>0 else "Null Sec") if sec is not None else None,"affiliation":row["cache_affiliation"],"updated_at":row["location_updated_at"]}
 
 def account_site_preferences():
     with db() as c:

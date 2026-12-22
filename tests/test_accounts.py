@@ -219,10 +219,11 @@ def test_main_hud_and_scoped_private_cache(isolated,monkeypatch):
     app=isolated;a=client(app);b=client(app)
     authenticate(app,monkeypatch,a,1001);authenticate(app,monkeypatch,a,1002,connect=True);authenticate(app,monkeypatch,b,2002)
     with app.db() as db:
-        db.execute("UPDATE characters SET cache_system_name='Main system',cache_security=-0.7,cache_affiliation='Main alliance' WHERE character_id=1001")
+        db.execute("UPDATE characters SET cache_system_name='Main system',cache_region_name='Venal',cache_security=-0.7,cache_affiliation='Main alliance' WHERE character_id=1001")
         db.execute("UPDATE characters SET cache_system_name='Alt system',cache_security=1 WHERE character_id=1002")
     assert a.get("/api/dashboard").json()["hud"]["system_name"]=="Main system"
     assert a.get("/api/dashboard").json()["hud"]["security_class"]=="Null Sec"
+    assert a.get("/api/dashboard").json()["hud"]["region_name"]=="Venal"
     assert b.get("/api/dashboard").json()["hud"]["system_name"] is None
     assert a.post("/api/character/1002/main").status_code==200
     assert a.get("/api/dashboard").json()["hud"]["system_name"]=="Alt system"

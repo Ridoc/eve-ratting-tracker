@@ -682,3 +682,29 @@ def test_site_picker_faction_filter_narrows_and_resets(page, test_app):
     page.click("#clearSiteSearch")
     assert cards.count() == total
     assert page.locator("#siteFaction").input_value() == ""
+
+
+def test_site_picker_preselects_faction_from_character_region(page, test_app):
+    """Region reported by the HUD picks the faction (wiki-named regions only); unknown regions keep All factions."""
+    import json as _json
+
+    def serve(region):
+        def handler(route):
+            resp = route.fetch()
+            body = resp.json()
+            body.setdefault("hud", {})["region_name"] = region
+            route.fulfill(response=resp, body=_json.dumps(body), headers={**resp.headers, "content-type": "application/json"})
+        return handler
+
+    page.route("**/api/dashboard", serve("Venal"))
+    page.click("#changeSite")
+    expect(page.locator("#siteFaction")).to_have_value("Guristas")
+    page.locator("#siteFaction").evaluate("e=>e.value")  # settled
+    cards = page.locator(".site-picker-section:not(.favorites-section) .site-picker-card")
+    assert cards.count() == 2
+    page.click("#cancelSitePicker")
+    page.unroute("**/api/dashboard")
+    page.route("**/api/dashboard", serve("Pure Blind"))
+    page.click("#changeSite")
+    page.wait_for_timeout(500)
+    assert page.locator("#siteFaction").input_value() == ""

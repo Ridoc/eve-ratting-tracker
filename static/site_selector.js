@@ -70,6 +70,19 @@
   let pickerSelection=null;
   let searchQuery="";
   let factionFilter="";
+  // Region -> pirate faction, only where the EVE University wiki names it (Nullsec page: Curse/Stain/Venal/Delve/Fountain;
+  // Blood Raiders and Serpentis pages: Bleak Lands, Syndicate, Outer Ring, Cloud Ring). Anything else stays on "All factions".
+  const regionFaction={"Curse":"Angel Cartel","Delve":"Blood Raiders","Bleak Lands":"Blood Raiders","Venal":"Guristas",
+    "Stain":"Sansha's Nation","Fountain":"Serpentis","Syndicate":"Serpentis","Outer Ring":"Serpentis","Cloud Ring":"Serpentis"};
+  window.SITE_REGION_FACTION=regionFaction;
+  async function factionForLocation(){
+    try{
+      let hud=window.__BOOTSTRAP__?.data?.hud;
+      const r=await fetch("/api/dashboard");
+      if(r.ok)hud=(await r.json())?.hud||hud;
+      return regionFaction[hud?.region_name]||"";
+    }catch(e){return "";}
+  }
   let siteArtPreloaded=false;
 
   const siteArt={
@@ -320,6 +333,11 @@
     input.addEventListener("input",()=>{searchQuery=input.value;renderPickerLists()});
     modal.querySelector("#clearSiteSearch").onclick=()=>{searchQuery="";factionFilter="";input.value="";modal.querySelector("#siteFaction").value="";renderPickerLists();input.focus()};
     renderPickerLists();
+    factionForLocation().then(f=>{
+      const sel=modal.querySelector("#siteFaction");
+      if(!f||factionFilter||!sel||!document.body.contains(sel)||searchQuery)return;
+      factionFilter=f;sel.value=f;renderPickerLists();
+    });
     setTimeout(()=>input.focus(),0);
   }
 
