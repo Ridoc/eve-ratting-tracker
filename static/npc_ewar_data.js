@@ -77,7 +77,7 @@ window.WAVE_EWAR={
   "2nd Reinforcement":{"Arch Gistii Hijacker / Outlaw / Thug":["point", "web"]},
   "3rd Reinforcement":{"Arch Gistii Nomad / Ruffian":["paint"]},
   "4th Reinforcement":{"Arch Gistum Defeater / Smasher / Breaker":["paint"]},
-  "5th Reinforcement":{"Angel capital spawn":["neut"]}
+  "5th Reinforcement":{"Angel Dreadnought / Angel Domination Dreadnought":["neut"], "Angel Domination Titan":["neut"]}
  }
 },
 "Angel Hidden Den":{

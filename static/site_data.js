@@ -9,7 +9,7 @@ window.VARIANTS={
 };
 window.VARIANT_HINTS={
 "Angel Haven":"Rock Haven / Pirate Gate is the variant identified by the warp-in popup.",
-"Angel Sanctum":"Station helper is intentionally omitted because the detailed wave data is not confirmed."
+"Angel Sanctum":"Station helper is intentionally omitted: the EVE University wiki lists 7 waves for the Station spawn but no composition (page marked as needing an update)."
 };
 window.ICON_URLS={
 frigate:"https://wiki.eveuniversity.org/Special:Redirect/file/Icon%20bracket%20frigate.png",
@@ -62,7 +62,7 @@ window.SITE_DATA={
 ]}},
 "Angel Haven":{variants:{
 "Gas Haven · Chemical Factory":[
-["Initial Defenders",[["cruiser","5","Elite Cruiser","Arch Gistum Marauder / Phalanx"],["battlecruiser","3","Battlecruiser","Gistatis Legionnaire / Primus"],["battleship","4–8","Battleship","Gist Cherubim / Seraphim / Malakim / Throne"],["sentry","2","Sentry","Factory Guard Sentry"]],"TRIGGER: last Battleship"],
+["Initial Defenders",[["cruiser","5","Elite Cruiser","Arch Gistum Marauder / Phalanx"],["battlecruiser","3","Battlecruiser","Gistatis Legionnaire / Primus"],["battleship","2–4","Battleship","Gist Cherubim / Seraphim"],["battleship","2–4","Battleship","Gist Malakim / Throne"],["sentry","2","Sentry","Factory Guard Sentry"]],"TRIGGER: last Battleship"],
 ["1st Reinforcement",[["frigate","3–4","Elite Frigate","Arch Gistii Hunter / Impaler / Raider"],["cruiser","3","Elite Cruiser","Arch Gistum Liquidator / Phalanx"],["battlecruiser","2–3","Battlecruiser","Gistatis Legatus / Tribunus"],["battleship","3–4","Battleship","Gist Malakim / Throne"]],"TRIGGER: last Battlecruiser"],
 ["2nd Reinforcement",[["frigate","3","Elite Frigate","Arch Gistii Outlaw / Thug"],["battlecruiser","4","Battlecruiser","Gistatis Praefectus / Tribuni"],["battleship","4","Battleship","Gist Malakim / Throne"]],"Kill whole wave"],
 ["3rd Reinforcement",[["frigate","3","Elite Frigate","Arch Gistii Nomad"],["battlecruiser","3","Battlecruiser","Gistatis Legionnaire"],["battleship","6","Battleship","Gist Malakim / Seraphim / Throne"]],"Kill whole wave"],
@@ -75,7 +75,7 @@ window.SITE_DATA={
 ["2nd Reinforcement",[["frigate","3–4","Elite Frigate","Arch Gistii Hijacker / Outlaw / Thug"],["battleship","3–4","Battleship","Gist Cherubim / Seraphim"]],"Kill whole wave"],
 ["3rd Reinforcement",[["frigate","3–4","Elite Frigate","Arch Gistii Nomad / Ruffian"],["battleship","3–4","Battleship","Gist Cherubim / Seraphim"]],"Kill whole wave"],
 ["4th Reinforcement",[["cruiser","3–4","Elite Cruiser","Arch Gistum Defeater / Smasher / Breaker"],["battleship","3–4","Battleship","Gist Cherubim / Seraphim"]],"Kill whole wave"],
-["5th Reinforcement",[["battlecruiser","7–8","Battlecruiser","Gistatis Legionnaire"],["battleship","7–8","Battleship","Gist Cherubim / Seraphim"],["commander","0–1","Commander Battleship","Domination Saint / Warlord"],["capital","0–1","Dreadnought / Titan","Angel capital spawn"]],"Final wave · possible rare spawn"]
+["5th Reinforcement",[["battlecruiser","7–8","Battlecruiser","Gistatis Legionnaire"],["battleship","7–8","Battleship","Gist Cherubim / Seraphim"],["commander","0–1","Commander Battleship","Domination Saint / Warlord"],["capital","0–1","Dreadnought","Angel Dreadnought / Angel Domination Dreadnought"],["capital","0–1","Titan","Angel Domination Titan"]],"Final wave · possible rare spawn"]
 ]}},
 "Angel Sanctum":{variants:{
 "Ring":[

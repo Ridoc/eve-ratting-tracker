@@ -627,3 +627,19 @@ def test_fit_site_table_shows_isk_per_run_and_all_sites_without_dropdown(page, t
     expect(page.locator(".fit-site-section tbody")).to_contain_text("Angel Haven")
     expect(page.locator(".fit-site-section tbody")).to_contain_text("Angel Hub")
     expect(page.locator('.fit-site-section tbody td[data-label="ISK/run"]').first).not_to_have_text("—")
+
+
+def test_level_9_10_wave_data_matches_wiki_rows(page, test_app):
+    """Angel Haven (class 9) and Sanctum (class 10) rows as listed on the EVE University wiki."""
+    res = page.evaluate("""() => {
+        const rows = (site, v, w) => (window.SITE_DATA[site].variants[v].find(x => x[0] === w) || [0, []])[1].map(r => [r[1], r[2], r[3]]);
+        return {
+            rare: rows('Angel Haven', 'Rock Haven · Pirate Gate', '5th Reinforcement').slice(-2),
+            gasInit: rows('Angel Haven', 'Gas Haven · Chemical Factory', 'Initial Defenders').filter(r => r[1] === 'Battleship'),
+            sanctum: window.SITE_DATA['Angel Sanctum'].variants['Ring'].map(w => w[0]),
+        };
+    }""")
+    assert res["rare"] == [["0–1", "Dreadnought", "Angel Dreadnought / Angel Domination Dreadnought"],
+                           ["0–1", "Titan", "Angel Domination Titan"]]
+    assert res["gasInit"] == [["2–4", "Battleship", "Gist Cherubim / Seraphim"], ["2–4", "Battleship", "Gist Malakim / Throne"]]
+    assert res["sanctum"] == ["Initial Defenders", "First Wave", "Second Wave", "Third Wave", "Fourth Wave · Final"]
