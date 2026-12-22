@@ -69,6 +69,7 @@
   const selectedKey=`eve-ratting:selected-site:${accountId}`;
   let pickerSelection=null;
   let searchQuery="";
+  let factionFilter="";
   let siteArtPreloaded=false;
 
   const siteArt={
@@ -225,7 +226,7 @@
 
   function filteredSites(){
     const q=searchQuery.trim().toLowerCase();
-    return availableSites().filter(site=>!q||`${site.anomaly} ${site.faction} tier ${site.tier} level ${site.level||""}`.toLowerCase().includes(q));
+    return availableSites().filter(site=>(!factionFilter||site.faction===factionFilter)&&(!q||`${site.anomaly} ${site.faction} tier ${site.tier} level ${site.level||""}`.toLowerCase().includes(q)));
   }
 
   function listsMarkup(){
@@ -304,19 +305,20 @@
     const select=nativeSelect();
     if(!select)return;
     pickerSelection=select.value||readSelected();
-    searchQuery="";
+    searchQuery="";factionFilter="";
     const modal=document.querySelector("#modalContent"),backdrop=document.querySelector("#modalBackdrop");
     if(!modal||!backdrop)return;
     modal.className="modal site-picker-modal";
     modal.innerHTML=`<div class="modal-head site-picker-head"><div><span class="eyebrow">SITE CATALOG</span><h2>Choose Site</h2><p class="hint">Quickly select the anomaly you want to run. Favorites stay at the top.</p></div><button id="closeSitePicker" class="icon-btn" aria-label="Close">×</button></div>
-      <div class="site-picker-toolbar"><span class="site-search-icon">⌕</span><input id="siteSearch" autocomplete="off" placeholder="Search sites..." aria-label="Search sites"><button type="button" id="clearSiteSearch" class="tiny secondary">Clear</button><span class="site-faction-pill">All factions</span></div>
+      <div class="site-picker-toolbar"><span class="site-search-icon">⌕</span><input id="siteSearch" autocomplete="off" placeholder="Search sites..." aria-label="Search sites"><button type="button" id="clearSiteSearch" class="tiny secondary">Clear</button><select id="siteFaction" class="site-faction-select" aria-label="Filter by faction"><option value="">All factions</option>${Object.entries(catalog).filter(([f,e])=>e.sites.some(x=>availableSites().some(a=>a.anomaly===x.anomaly))).map(([f,e])=>`<option value="${esc(f)}"${f===factionFilter?" selected":""}>${esc(e.label)}</option>`).join("")}</select></div>
       <div class="site-picker-layout"><div id="sitePickerList" class="site-picker-list"></div><aside id="sitePickerDetail" class="site-picker-detail"></aside></div>`;
     if(window.TRACKER_MODAL?.show)window.TRACKER_MODAL.show(closePicker,"site-picker-modal");
     else backdrop.classList.remove("hidden");
     modal.querySelector("#closeSitePicker").onclick=closePicker;
     const input=modal.querySelector("#siteSearch");
+    modal.querySelector("#siteFaction").addEventListener("change",e=>{factionFilter=e.target.value;renderPickerLists()});
     input.addEventListener("input",()=>{searchQuery=input.value;renderPickerLists()});
-    modal.querySelector("#clearSiteSearch").onclick=()=>{searchQuery="";input.value="";renderPickerLists();input.focus()};
+    modal.querySelector("#clearSiteSearch").onclick=()=>{searchQuery="";factionFilter="";input.value="";modal.querySelector("#siteFaction").value="";renderPickerLists();input.focus()};
     renderPickerLists();
     setTimeout(()=>input.focus(),0);
   }

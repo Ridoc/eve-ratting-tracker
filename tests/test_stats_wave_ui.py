@@ -667,3 +667,18 @@ def test_other_faction_level_9_10_sites_shipped_from_wiki(page, test_app):
     assert res["empty"] == ["Serpentis Sanctum / Type 2 · wiki incomplete"]
     assert res["src"] == "https://wiki.eveuniversity.org/Serpentis_Sanctum"
     assert any("scram" in t for rows in res["serpScram"].values() for t in rows.values())
+
+
+def test_site_picker_faction_filter_narrows_and_resets(page, test_app):
+    page.click("#changeSite")
+    cards = page.locator(".site-picker-section:not(.favorites-section) .site-picker-card")
+    total = cards.count()
+    assert total >= 32
+    page.select_option("#siteFaction", label="Serpentis")
+    assert cards.count() == 3
+    expect(page.locator(".site-picker-card[data-picker-site='Angel Haven']")).to_have_count(0)
+    page.fill("#siteSearch", "forsaken")
+    assert cards.count() == 1
+    page.click("#clearSiteSearch")
+    assert cards.count() == total
+    assert page.locator("#siteFaction").input_value() == ""

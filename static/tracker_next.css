@@ -38,3 +38,4 @@
 .ship-fit-eft.hidden{display:none}
 .ship-fits-loading{padding:4px 2px}
 @media(max-width:700px){.ship-fit-row{grid-template-columns:1fr}.ship-fit-row+.ship-fit-row{margin-top:14px;padding-top:12px}}
+.site-faction-select{background:#071b29;color:#bfe6f5;border:1px solid rgba(42,112,142,.5);border-radius:4px;padding:6px 8px;font-size:12px;max-width:160px}
