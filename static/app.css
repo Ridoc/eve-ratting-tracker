@@ -646,3 +646,6 @@ select:focus,input:focus,textarea:focus{outline:1px solid rgba(45,217,231,.55)!i
 .open-session-banner-actions button:disabled{opacity:.5;cursor:not-allowed}
 .open-session-banner-actions small{color:var(--muted);flex-basis:100%}
 @media (max-width:600px){.open-session-banner-text,.open-session-banner-actions{flex:1 1 100%}.open-session-banner-actions a,.open-session-banner-actions button{flex:1 1 40%}}
+/* history_bounty_badge: keep the trust badge clear of the breakdown's dotted underline */
+td>.breakdown{display:block;width:max-content;max-width:100%}
+td>.breakdown+.trust-badge{display:block;width:max-content;margin:9px 0 0}
