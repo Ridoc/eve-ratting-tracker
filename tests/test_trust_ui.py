@@ -164,7 +164,7 @@ def test_history_run_and_session_rows_show_pending_then_no_pending_badge(page, t
 
 def test_dashboard_recent_session_rows_show_badge(page, test_app):
     seed_session(test_app, [False, False])
-    page.goto(base_url(page) + "/dashboard")
+    page.goto(base_url(page) + "/")
     row = page.locator(".mock-recent-row")
     expect(row.first).to_be_visible()
     expect(row.first.locator(".trust-badge.is-pending")).to_have_count(1)
@@ -249,14 +249,14 @@ def close_all(page):
 
 
 def open_dashboard(page):
-    page.goto(base_url(page) + "/dashboard?days=7")
+    page.goto(base_url(page) + "/?days=7")
     expect(page.locator("h1")).to_contain_text("Performance Dashboard")
 
 
 def test_dashboard_total_isk_surfaces_breakdown_parts_sum_exactly_to_total(page, test_app):
     seed_money_session_ui(test_app, loot=2 * MIN, salvage=3 * MIN, escalation=30 * MIN, rare=5 * MIN, ess=7 * MIN)
     open_dashboard(page)
-    perf = boot_of(page, "/dashboard?days=7")["perf"]
+    perf = boot_of(page, "/?days=7")["perf"]
     card = page.locator(".metric-card").filter(has_text="Total ISK").first
     compact = page.locator(".compact-stat").filter(has_text="Total ISK").first
     rows = page.locator(".mock-recent-row")
@@ -417,7 +417,7 @@ def test_dashboard_total_isk_panel_has_no_double_count_of_assigned_ess(page, tes
     open_dashboard(page)
     expect(page.locator("#totalIskValue")).to_contain_text("ISK")
     expect(page.locator("#totalIskValue")).not_to_have_text("—")
-    perf = boot_of(page, "/dashboard?days=7")["perf"]
+    perf = boot_of(page, "/?days=7")["perf"]
     history = boot_of(page, "/history?days=7")["history"]
     cutoff = now - timedelta(days=6)
     parse = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
@@ -742,18 +742,18 @@ def test_no_legacy_beta_scripts_and_no_console_errors(page, test_app):
     assert "beta_features" not in html
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    for path in ("/", "/history", "/dashboard", "/pilots", "/settings"):
+    for path in ("/", "/tracker", "/history", "/pilots", "/settings"):
         page.goto(base_url(page) + path)
         page.wait_for_timeout(700)
     assert errors == [], errors
 
 
 def test_brand_and_dashboard_labels_render_natively(page, test_app):
-    page.goto(base_url(page) + "/dashboard")
+    page.goto(base_url(page) + "/")
     expect(page.locator(".brand small")).to_contain_text("Beta")
     expect(page.locator(".metric-card span").filter(has_text="Best Ratting ISK/h")).to_have_count(1)
     expect(page.locator(".performance-panel h2")).to_have_text("Ratting ISK per Hour")
-    page.goto(base_url(page) + "/")
+    page.goto(base_url(page) + "/tracker")
     expect(page.locator(".tracker-stats .card span").filter(has_text="Tracked Bounty ISK/h")).to_have_count(1)
 
 
@@ -763,7 +763,7 @@ def test_legacy_shell_scripts_gone_and_sync_card_native(page, test_app):
     page.on("request", lambda r: loaded.append(r.url))
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    for path in ("/", "/history", "/dashboard", "/statistics", "/pilots", "/settings"):
+    for path in ("/", "/tracker", "/history", "/statistics", "/pilots", "/settings"):
         page.goto(base_url(page) + path)
         expect(page.locator(".global-sync-status").first, path).to_be_visible()
     assert not [u for u in loaded if "prod_update_v3.js" in u or "release_v4.js" in u], loaded
@@ -771,7 +771,7 @@ def test_legacy_shell_scripts_gone_and_sync_card_native(page, test_app):
 
 
 def test_dashboard_history_request_asks_for_analytics_window(page, test_app):
-    page.goto(base_url(page) + "/dashboard")
+    page.goto(base_url(page) + "/")
     page.wait_for_timeout(800)
     urls = page.evaluate("performance.getEntriesByType('resource').map(r=>r.name).filter(n=>n.includes('/history?days='))")
     assert urls and all("analytics=1" in u for u in urls), urls
@@ -820,7 +820,7 @@ def test_completion_dialog_rare_fields_and_status_text_native(page, test_app):
 def test_single_stylesheet_and_no_injected_css(page, test_app):
     html = (Path(__file__).resolve().parent.parent / "templates" / "react.html").read_text(encoding="utf-8")
     assert html.count('rel="stylesheet"') == 1 and "batch1_ui" not in html and "\\n<link" not in html
-    for path in ("/", "/history", "/dashboard", "/statistics"):
+    for path in ("/", "/tracker", "/history", "/statistics"):
         page.goto(base_url(page) + path)
         page.wait_for_timeout(1200)
         hrefs = page.evaluate("() => [...document.styleSheets].map(s => s.href).filter(Boolean)")

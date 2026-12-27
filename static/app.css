@@ -637,3 +637,12 @@ select:focus,input:focus,textarea:focus{outline:1px solid rgba(45,217,231,.55)!i
 .breakdown-pop .corp-ref-line{max-width:280px;margin:6px 0 0;padding-top:6px;border-top:1px dashed rgba(120,160,200,.25)}
 .breakdown-pop{max-height:calc(100vh - 16px);overflow:auto}
 
+/* open_session_banner: Dashboard indicator for a session left open */
+.open-session-banner{gap:14px;flex-wrap:wrap;border-color:rgba(255,200,87,.55)!important}
+.open-session-banner-text{display:flex;flex-direction:column;gap:3px;min-width:220px;flex:1 1 280px}
+.open-session-banner-text span{color:var(--muted);font-size:13px}
+.open-session-banner-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.open-session-banner-actions a,.open-session-banner-actions button{min-height:40px;padding:0 16px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;font:inherit;cursor:pointer;text-decoration:none}
+.open-session-banner-actions button:disabled{opacity:.5;cursor:not-allowed}
+.open-session-banner-actions small{color:var(--muted);flex-basis:100%}
+@media (max-width:600px){.open-session-banner-text,.open-session-banner-actions{flex:1 1 100%}.open-session-banner-actions a,.open-session-banner-actions button{flex:1 1 40%}}

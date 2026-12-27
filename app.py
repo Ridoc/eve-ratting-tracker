@@ -1377,10 +1377,29 @@ async def dashboard_payload():
     prefs=account_site_preferences()
     return {"characters":characters,"active":enrich(ar) if ar else None,"recent":[enrich(r) for r in recent],"stats":stats,"session":si,"anomalies":ANOMALIES,"esi":esi_state,"hud":main_hud(),**prefs}
 
+def open_session_banner():
+    """Newest open session for the Dashboard banner (same row the end endpoint closes), or None."""
+    with db() as c:
+        ses=active_session(c)
+        if not ses:return None
+        sid=ses["id"]
+        done=c.execute(f"SELECT loot_value,salvage_value FROM runs WHERE runs.user_id={user_id()} AND session_id=? AND status='complete'",(sid,)).fetchall()
+        ar=c.execute(f"SELECT anomaly,variant,paused_at FROM runs WHERE runs.user_id={user_id()} AND session_id=? AND status='active' ORDER BY id DESC LIMIT 1",(sid,)).fetchone()
+        n=c.execute(f"SELECT COUNT(*) AS n FROM sessions WHERE sessions.user_id={user_id()} AND status='active'").fetchone()["n"]
+    return {"id":sid,"started_at":ses["started_at"],"sites":len(done),"run_loot":sum(money(r["loot_value"]) for r in done),"run_salvage":sum(money(r["salvage_value"]) for r in done),
+            "active":{"anomaly":ar["anomaly"],"variant":ar["variant"],"is_paused":bool(ar["paused_at"])} if ar else None,"open_count":int(n)}
+
 @app.get("/",response_class=HTMLResponse)
 async def home(request:Request):
     # Old bookmark: constant target, nothing from the request is copied into Location.
     if request.query_params.get("view")=="settings":return RedirectResponse("/settings",302)
+    # days is read leniently: only a literal 7 selects the 7-day view, anything else is 30 (never a 422 on the start page).
+    perf=session_performance(7 if request.query_params.get("days")=="7" else 30)
+    boot={"page":"dashboard","perf":perf,"version":APP_VERSION,"open_session":open_session_banner()}
+    return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"Dashboard"})
+
+@app.get("/tracker",response_class=HTMLResponse)
+async def tracker_page(request:Request):
     payload=await dashboard_payload()
     boot={"page":"tracker","data":payload,"config_ok":bool(CLIENT_ID),"version":APP_VERSION}
     return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"Tracker"})
@@ -1396,10 +1415,9 @@ async def settings_corp_sharing_page(request:Request):
     return await settings_page(request)
 
 @app.get("/dashboard",response_class=HTMLResponse)
-async def dashboard_page(request:Request,days:int=30):
-    perf=session_performance(days)
-    boot={"page":"dashboard","perf":perf,"version":APP_VERSION}
-    return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"Dashboard"})
+async def dashboard_page(request:Request):
+    # Dashboard moved to /; constant Locations like /corp and /progression, only a literal days=7 is kept.
+    return RedirectResponse("/?days=7" if request.query_params.get("days")=="7" else "/",302)
 
 @app.post("/api/preferences/favorite-site")
 async def api_favorite_site(request:Request):
@@ -1911,17 +1929,45 @@ async def api_delete_run(rid:int):
             if attempt==2:return JSONResponse({"ok":False,"error":"Database is busy with an ESI update. Try again in a moment."},503)
             await asyncio.sleep(.15)
 
+def session_values(b):
+    """Validate the money and notes of a session body. Returns (loot,salvage,notes,None) or (..., error response).
+    Like /api/run/{rid}/bonus, but stricter: the raw value is checked (abs) before the zero clamp so -1e999 and NaN are rejected too."""
+    if not isinstance(b,dict):return 0,0,"",JSONResponse({"ok":False,"error":"Invalid request body."},400)
+    notes=b.get("notes")
+    if notes is not None:
+        # NUL and lone surrogates make the DB driver raise (500); same 2000 cap as /bonus.
+        try:ok=isinstance(notes,str) and len(notes)<=2000 and "\x00" not in notes and notes.encode("utf-8") is not None
+        except UnicodeEncodeError:ok=False
+        if not ok:return 0,0,"",JSONResponse({"ok":False,"error":"notes must be text of at most 2000 characters."},400)
+    out=[]
+    for key in ("loot_value","salvage_value"):
+        try:v=money(b.get(key))
+        except (TypeError,ValueError,OverflowError):return 0,0,"",JSONResponse({"ok":False,"error":"Loot and salvage values must be numbers."},400)
+        # inf/overflow would poison every total for this user (500 on dashboard, run, CSV).
+        if not math.isfinite(v) or abs(v)>1e15:return 0,0,"",JSONResponse({"ok":False,"error":"Loot and salvage values must be between 0 and 1,000 trillion ISK."},400)
+        out.append(max(0,v))
+    return out[0],out[1],(notes or "").strip(),None
+
+async def session_body(request:Request):
+    try:return await request.json()
+    except (ValueError,RecursionError):return None
+
 @app.post("/api/session/end")
 async def api_end_session(request:Request):
-    b=await request.json()
+    b=await session_body(request)
+    loot,salvage,notes,err=session_values(b)
+    if err:return err
+    want=b.get("session_id")
+    if want is not None and (type(want) is not int):return JSONResponse({"ok":False,"error":"session_id must be a whole number."},400)
     with db() as c:
         s=active_session(c)
         if not s:return JSONResponse({"ok":False,"error":"No active session."},404)
+        if want is not None and want!=s["id"]:return JSONResponse({"ok":False,"error":"This session is no longer open. Reload the page."},409)
         if c.execute(f"SELECT 1 FROM runs WHERE runs.user_id={user_id()} AND session_id=? AND status='active'",(s["id"],)).fetchone():
             return JSONResponse({"ok":False,"error":"Complete the active site before ending this session."},409)
         last=c.execute(f"SELECT ended_at FROM runs WHERE runs.user_id={user_id()} AND session_id=? AND status='complete' ORDER BY ended_at DESC LIMIT 1",(s["id"],)).fetchone()
         end=last["ended_at"] if last else iso()
-        c.execute(f"UPDATE sessions SET ended_at=?,status='complete',loot_value=?,salvage_value=?,notes=? WHERE sessions.user_id={user_id()} AND id=?",(end,max(0,money(b.get("loot_value"))),max(0,money(b.get("salvage_value"))),(b.get("notes") or "").strip(),s["id"]))
+        c.execute(f"UPDATE sessions SET ended_at=?,status='complete',loot_value=?,salvage_value=?,notes=? WHERE sessions.user_id={user_id()} AND id=?",(end,loot,salvage,notes,s["id"]))
         for e in c.execute(f"SELECT * FROM ess_events WHERE ess_events.user_id={user_id()} AND session_id IS NULL"):
             try:auto_match_ess(c,e["character_id"],e["entry_id"],parse_iso(e["date"]))
             except:pass
@@ -1929,18 +1975,22 @@ async def api_end_session(request:Request):
 
 @app.get("/api/session/{sid}")
 async def api_get_session(sid:int):
+    if not 0<sid<2**63:return JSONResponse({"ok":False,"error":"Session not found."},404)
     with db() as c:s=c.execute(f"SELECT * FROM sessions WHERE sessions.user_id={user_id()} AND id=?",(sid,)).fetchone()
     if not s:return JSONResponse({"ok":False,"error":"Session not found."},404)
     return JSONResponse({"ok":True,"session":dict(s)})
 
 @app.post("/api/session/{sid}")
 async def api_update_session(sid:int,request:Request):
-    b=await request.json()
+    b=await session_body(request)
+    loot,salvage,notes,err=session_values(b)
+    if err:return err
+    if not 0<sid<2**63:return JSONResponse({"ok":False,"error":"Session not found."},404)
     with db() as c:
         if not c.execute(f"SELECT id FROM sessions WHERE sessions.user_id={user_id()} AND id=?",(sid,)).fetchone():
             return JSONResponse({"ok":False,"error":"Session not found."},404)
         c.execute(f"UPDATE sessions SET loot_value=?,salvage_value=?,notes=? WHERE sessions.user_id={user_id()} AND id=?",
-                  (max(0,money(b.get("loot_value"))),max(0,money(b.get("salvage_value"))),(b.get("notes") or "").strip(),sid))
+                  (loot,salvage,notes,sid))
     return JSONResponse({"ok":True})
 
 @app.delete("/api/session/{sid}")

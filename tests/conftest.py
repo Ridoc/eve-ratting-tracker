@@ -175,7 +175,7 @@ def page(browser, test_app):
     page = context.new_page()
     page.set_default_timeout(5000)
     page.set_default_navigation_timeout(15000)
-    page.goto(test_app["base_url"], wait_until="domcontentloaded")
+    page.goto(test_app["base_url"] + "/tracker", wait_until="domcontentloaded")
     yield page
     context.close()
 

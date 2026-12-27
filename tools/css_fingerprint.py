@@ -10,7 +10,7 @@ import json
 import re
 import sys
 
-PAGES = ["/", "/history", "/history/corp", "/dashboard", "/statistics", "/pilots", "/pilots/progression",
+PAGES = ["/", "/history", "/history/corp", "/tracker", "/statistics", "/pilots", "/pilots/progression",
          "/settings", "/settings/corp-sharing"]
 WIDTHS = [375, 1024, 1440]
 PROPS = ["display", "position", "margin-top", "margin-right", "margin-bottom", "margin-left", "padding-top",
@@ -56,15 +56,16 @@ def capture(url, cookie, out):
             for path in PAGES:
                 page.goto(url + path, wait_until="networkidle")
                 snap(path)
-            page.goto(url + "/", wait_until="networkidle")
-            if page.locator("#startBtn").count():
-                snap("tracker-start")
-                page.click("#startBtn")
-                page.wait_for_selector("#completeBtn", timeout=8000)
-                snap("tracker-running")
-                page.click("#completeBtn")
-                page.wait_for_selector("#modalContent", timeout=8000)
-                snap("tracker-modal")
+            page.goto(url + "/tracker", wait_until="networkidle")
+            if not page.locator("#startBtn").count():
+                raise SystemExit("css_fingerprint: #startBtn missing at /tracker, tracker states cannot be captured")
+            snap("tracker-start")
+            page.click("#startBtn")
+            page.wait_for_selector("#completeBtn", timeout=8000)
+            snap("tracker-running")
+            page.click("#completeBtn")
+            page.wait_for_selector("#modalContent", timeout=8000)
+            snap("tracker-modal")
             ctx.close()
         browser.close()
     with open(out, "w") as f:

@@ -105,7 +105,7 @@ def test_cross_user_all_resource_boundaries_and_empty_account(isolated, monkeypa
     assert a.get("/api/dashboard").json()["favorite_sites"]==["Angel Hub"]
     # BATCH_1 (plan-spec-stats-corp-wave-enhancements.yaml): /statistics is a
     # new page route and must be walked here too (acceptance_check 3 / R18).
-    for path in ("/", "/history?analytics=1", "/dashboard", "/progression", "/progression?view=characters", "/?view=settings", "/corp", "/statistics", "/settings", "/pilots", "/history/corp", "/pilots/progression", "/settings/corp-sharing"):
+    for path in ("/", "/tracker", "/history?analytics=1", "/dashboard", "/progression", "/progression?view=characters", "/?view=settings", "/corp", "/statistics", "/settings", "/pilots", "/history/corp", "/pilots/progression", "/settings/corp-sharing"):
         r=b.get(path);assert "PRIVATE-A" not in r.text and "PRIVATE-SESSION-A" not in r.text and "Pilot 1001" not in r.text
     # acceptance_check 3: /statistics must actually exist and boot for an
     # owner -- proven here so the anonymous check below is not just "the
@@ -161,7 +161,7 @@ def test_login_connect_main_logout_and_csrf(isolated,monkeypatch):
     app=isolated;a=client(app);b=client(app)
     assert a.get("/api/dashboard").status_code==401
     assert "Log in with EVE Online" in a.get("/").text
-    for newp in ("/history/corp","/pilots/progression","/settings/corp-sharing","/progression","/corp"):
+    for newp in ("/tracker","/history/corp","/pilots/progression","/settings/corp-sharing","/progression","/corp"):
         na=a.get(newp,follow_redirects=False);assert na.status_code==200 and "Log in with EVE Online" in na.text and "__BOOTSTRAP__" not in na.text,newp
     corp_anon=a.get("/corp");assert corp_anon.status_code==200 and "Log in with EVE Online" in corp_anon.text and "corporation_id" not in corp_anon.text
     assert a.post("/access",data={"key":"old-key"}).status_code==401
@@ -295,3 +295,32 @@ def test_jwt_signature_issuer_audience_expiry_and_owner(isolated,monkeypatch):
     for changes in ({"iss":"evil"},{"aud":["wrong","EVE Online"]},{"aud":["test-client"]},{"azp":"wrong"},{"exp":1},{"owner":""},{"sub":"wrong"}):
         with pytest.raises(Exception):asyncio.run(app.accounts.validate_token(jwt.encode({**claims,**changes},key,algorithm="RS256")))
     with pytest.raises(Exception):asyncio.run(app.accounts.validate_token(jwt.encode(claims,rsa.generate_private_key(public_exponent=65537,key_size=2048),algorithm="RS256")))
+
+
+def test_login_and_connect_land_on_start_page_and_logout_shows_login(isolated,monkeypatch):
+    app=isolated;a=client(app)
+    r=authenticate(app,monkeypatch,a,1001)
+    assert r.status_code==303 and r.headers["location"]=="/"
+    boot=json.loads(re.search(r"window\.__BOOTSTRAP__=(.*?);</script>",a.get("/").text,re.S).group(1))
+    assert boot["page"]=="dashboard"
+    c=authenticate(app,monkeypatch,a,1002,connect=True)
+    assert c.status_code==303 and c.headers["location"]=="/"
+    assert a.post("/logout").status_code==200
+    a.cookies.clear()
+    assert "Log in with EVE Online" in a.get("/").text
+
+
+def test_open_session_banner_never_shows_another_users_session(isolated,monkeypatch):
+    app=isolated;a,b=client(app),client(app)
+    assert authenticate(app,monkeypatch,a,1001).status_code==303
+    started=start(a,1001,variant="PRIVATE-A").json()  # user A: open session with a running site
+    assert boot(a,"/")["open_session"]["active"] is not None
+    assert authenticate(app,monkeypatch,b,2002).status_code==303
+    page=b.get("/")
+    assert boot(b,"/")["open_session"] is None
+    assert "PRIVATE-A" not in page.text and f'"id": {started["session_id"]}' not in page.text.split("__BOOTSTRAP__")[1].split("</script>")[0]
+    with app.db() as db:
+        db.execute("INSERT INTO sessions(user_id,started_at,status) VALUES(2,?,'active')",(app.iso(),))
+    ob=boot(b,"/")["open_session"]
+    assert ob["open_count"]==1 and ob["active"] is None and ob["id"]!=started["session_id"]
+    assert boot(a,"/")["open_session"]["open_count"]==1

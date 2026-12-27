@@ -42,7 +42,8 @@ def test_old_urls_redirect_with_constant_locations(test_app):
         # BATCH_10: /progression and /corp move under their sections; ?days=7 is the only query kept
         for old, new in (("/progression", "/pilots/progression"), ("/progression?days=7", "/pilots/progression?days=7"),
                          ("/progression?days=30&x=1", "/pilots/progression"), ("/corp", "/history/corp"),
-                         ("/corp?days=7", "/history/corp?days=7")):
+                         ("/corp?days=7", "/history/corp?days=7"),
+                         ("/dashboard", "/"), ("/dashboard?days=7", "/?days=7"), ("/dashboard?days=30&x=1", "/")):
             r = c.get(old)
             assert r.status_code == 302 and r.headers["location"] == new, (old, r.status_code)
 
@@ -57,19 +58,19 @@ def test_new_routes_boot_for_owner_and_login_page_for_anonymous(test_app):
         assert [x["id"] for x in p["characters"]] == [90000001]
         assert "queue" in p["characters"][0]
     with httpx.Client(base_url=test_app["base_url"], timeout=10, follow_redirects=False) as anon:
-        for path in ("/settings", "/pilots", "/?view=settings", "/progression?view=characters", "/progression", "/corp",
+        for path in ("/settings", "/pilots", "/tracker", "/dashboard", "/?view=settings", "/progression?view=characters", "/progression", "/corp",
                      "/history/corp", "/pilots/progression", "/settings/corp-sharing"):
             r = anon.get(path)
             assert r.status_code == 200 and "__BOOTSTRAP__" not in r.text, path
             assert "Log in with EVE Online" in r.text, path
 
 
-SHELL_PATHS = ["/", "/dashboard", "/history", "/statistics", "/history/corp", "/pilots/progression",
+SHELL_PATHS = ["/", "/tracker", "/dashboard", "/history", "/statistics", "/history/corp", "/pilots/progression",
                "/pilots", "/settings", "/settings/corp-sharing", "/progression?view=characters", "/?view=settings"]
 
-NAV = [("Tracker", "/"), ("History", "/history"), ("Dashboard", "/dashboard"),
+NAV = [("Dashboard", "/"), ("Tracker", "/tracker"), ("History", "/history"),
        ("Statistics", "/statistics"), ("Pilots", "/pilots"), ("Settings", "/settings")]
-ACTIVE = {"/": "Tracker", "/history": "History", "/history/corp": "History", "/dashboard": "Dashboard",
+ACTIVE = {"/": "Dashboard", "/tracker": "Tracker", "/history": "History", "/history/corp": "History", "/dashboard": "Dashboard",
           "/statistics": "Statistics", "/pilots": "Pilots", "/pilots/progression": "Pilots",
           "/settings": "Settings", "/settings/corp-sharing": "Settings",
           "/progression?view=characters": "Pilots", "/?view=settings": "Settings"}
@@ -92,7 +93,7 @@ def test_shell_on_every_page(page, path):
 
 
 def test_global_sync_status_on_dashboard(page):
-    page.goto(base_url(page) + "/dashboard")
+    page.goto(base_url(page) + "/")
     status = page.locator(".global-sync-status")
     expect(status).to_be_visible()
     expect(status).not_to_contain_text("Next check")
@@ -109,7 +110,7 @@ def test_old_bookmarks_land_on_new_pages_and_keep_the_fragment(page):
 
 
 def test_nav_links_point_at_the_real_routes(page):
-    page.goto(base_url(page) + "/dashboard")
+    page.goto(base_url(page) + "/")
     hrefs = {a.inner_text().strip(): a.get_attribute("href") for a in page.locator(".side-nav a").all()}
     assert any(k.endswith("Pilots") and v == "/pilots" for k, v in hrefs.items()), hrefs
     assert any(k.endswith("Settings") and v == "/settings" for k, v in hrefs.items()), hrefs
@@ -137,7 +138,7 @@ def test_settings_version_row_shows_beta_once_and_manage_links_to_pilots(page):
     page.goto(base_url(page) + "/settings")
     row = page.locator(".setting-row").filter(has_text="Version")
     expect(row).to_have_text(re.compile(r"Version\s*\S+ Beta$"))
-    page.goto(base_url(page) + "/dashboard")
+    page.goto(base_url(page) + "/")
     link = page.locator("a", has_text="Manage")
     assert link.first.get_attribute("href") == "/pilots"
 
@@ -186,7 +187,8 @@ def test_empty_queue_header_has_no_dangling_remaining(page):
 def test_old_urls_land_on_new_homes(page):
     base = base_url(page)
     for old, path, query in (("/corp?days=7", "/history/corp", "days=7"), ("/progression?days=7", "/pilots/progression", "days=7"),
-                             ("/progression", "/pilots/progression", ""), ("/corp", "/history/corp", "")):
+                             ("/progression", "/pilots/progression", ""), ("/corp", "/history/corp", ""),
+                             ("/dashboard", "/", ""), ("/dashboard?days=7", "/", "days=7")):
         page.goto(base + old)
         u = urlsplit(page.url)
         assert (u.path, u.query) == (path, query), (old, page.url)
@@ -215,7 +217,7 @@ def test_section_tabs(page):
         cur = nav.locator("a[aria-current='page']")
         expect(cur).to_have_count(1)
         expect(cur).to_have_text(current)
-    for path in ("/dashboard", "/statistics", "/"):
+    for path in ("/dashboard", "/statistics", "/", "/tracker"):
         page.goto(base + path)
         expect(page.locator("nav.section-tabs")).to_have_count(0)
 
@@ -237,3 +239,48 @@ def test_progression_ports(page, test_app):
     n = page.locator("#betaRecommendation").count()
     recent = page.evaluate("() => fetch('/api/dashboard').then(r => r.json()).then(d => (d.recent || []).filter(r => r.isk_hr && r.duration_seconds).length)")
     assert (n == 1) == (recent > 0), (n, recent)
+
+
+def test_start_page_is_dashboard_and_tracker_has_its_own_route(test_app):
+    with signed_in(test_app) as c:
+        start = boot_of(c.get("/").text)
+        assert start["page"] == "dashboard" and "perf" in start and start["perf"]["days"] == 30
+        tr = boot_of(c.get("/tracker").text)
+        assert tr["page"] == "tracker" and "data" in tr and "config_ok" in tr
+        assert boot_of(c.get("/?days=7").text)["perf"]["days"] == 7
+        for odd in ("/?days=abc", "/?days=", "/?days=999"):
+            r = c.get(odd)
+            assert r.status_code == 200 and boot_of(r.text)["perf"]["days"] == 30, odd
+    with httpx.Client(base_url=test_app["base_url"], timeout=10, follow_redirects=False) as anon:
+        r = anon.get("/tracker")
+        assert r.status_code == 200 and "__BOOTSTRAP__" not in r.text and "Log in with EVE Online" in r.text
+
+
+def test_total_isk_panel_on_start_page(page):
+    for q in ("/", "/?days=7"):
+        page.goto(base_url(page) + q)
+        expect(page.locator("#totalIskPanel")).to_be_visible()
+
+
+def test_links_that_mean_the_tracker(page, test_app):
+    base = base_url(page)
+    # empty account: no sessions yet, so both empty states show their link
+    page.goto(base + "/")
+    link = page.locator(".empty a", has_text="Open Tracker")
+    expect(link).to_have_attribute("href", "/tracker")
+    link.click()
+    expect(page.locator("#startBtn")).to_be_visible()
+    assert urlsplit(page.url).path == "/tracker"
+    page.goto(base + "/history")
+    start = page.locator("a", has_text="Start tracking")
+    expect(start.first).to_have_attribute("href", "/tracker")
+    start.first.click()
+    expect(page.locator("#startBtn")).to_be_visible()
+    assert urlsplit(page.url).path == "/tracker"
+
+
+def test_only_the_dashboard_nav_item_links_to_start():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "static" / "react" / "main.tsx").read_text()
+    assert 'href="/"' not in src and "href='/'" not in src
+    assert src.count('"Dashboard","/"]') == 1

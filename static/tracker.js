@@ -715,9 +715,18 @@ function showEndSession(){
  $("#closeSession").onclick=hideModal;$("#finishSession").onclick=endSession;showModal();
 }
 async function endSession(){
- const payload={loot_value:rawIsk($("#lootValue").value),salvage_value:rawIsk($("#salvageValue").value),notes:$("#sessionNote").value||""};
+ const fin=$("#finishSession");if(fin.disabled)return;fin.disabled=true;
+ try{await endSessionRequest()}finally{fin.disabled=false}
+}
+async function endSessionRequest(){
+ const payload={loot_value:rawIsk($("#lootValue").value),salvage_value:rawIsk($("#salvageValue").value),notes:$("#sessionNote").value||"",session_id:DATA.session?.id??null};
  const r=await fetch("/api/session/end",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
- if(r.ok){hideModal();await refreshDashboard();setStatus("Local session saved ✓ · ESI pending");}
+ if(r.ok){hideModal();await refreshDashboard();setStatus("Local session saved ✓ · ESI pending");return}
+ // Keep the dialog and the typed values: the server explains what to fix (bad amount, session already closed).
+ const j=await r.json().catch(()=>({}));
+ let err=$("#endSessionError");
+ if(!err){err=document.createElement("p");err.id="endSessionError";err.className="hint error";err.style.color="#ff9d83";err.setAttribute("role","alert");$("#finishSession").parentNode.before(err)}
+ err.textContent=j.error||"Could not end this session.";
 }
 async function deleteRunFromTracker(id){
  if(!confirm("Discard this run? Nothing is saved to History."))return;

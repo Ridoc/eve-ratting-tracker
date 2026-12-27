@@ -555,7 +555,7 @@ def test_dashboard_boot_perf_total_equals_sum_of_history_total_with_ess(isolated
     b = seed_money_session(app, 1, hours_ago=8, loot=4 * MIN)
     seed_ess(app, 1, 7 * MIN, session_id=a, entry_id=9301)
     seed_ess(app, 1, 2 * MIN, session_id=b, entry_id=9302)
-    perf = boot_json(c, "/dashboard?days=7")["perf"]
+    perf = boot_json(c, "/?days=7")["perf"]
     sessions = [s for s in boot_json(c, "/history")["history"]["sessions"] if s["id"] in (a, b)]
     assert perf["total_isk"] == sum(s["total_with_ess"] for s in sessions)
 
@@ -572,7 +572,7 @@ def test_total_panel_has_no_double_count_of_assigned_ess(isolated, monkeypatch):
     history = boot_json(c, "/history?days=7")["history"]
     panel = (sum(s["total"] for s in history["sessions"] if app.parse_iso(s["ended_at"]) >= cutoff)
              + sum(e["amount"] for e in history["ess"] if app.parse_iso(e["date"]) >= cutoff))
-    perf = boot_json(c, "/dashboard?days=7")["perf"]
+    perf = boot_json(c, "/?days=7")["perf"]
     unassigned = sum(e["amount"] for e in history["ess"]
                      if e["session_id"] is None and app.parse_iso(e["date"]) >= cutoff)
     assert unassigned == 3 * MIN
@@ -592,4 +592,4 @@ def test_runless_ess_only_session_has_history_row_total_with_ess_but_no_dashboar
     s = history_session(c, sid)
     assert s["total"] == 0 and s["ess"] == 9 * MIN and s["total_with_ess"] == 9 * MIN
     assert s["escalation"] == 0 and s["rare"] == 0
-    assert all(r["id"] != sid for r in boot_json(c, "/dashboard?days=7")["perf"]["rows"])
+    assert all(r["id"] != sid for r in boot_json(c, "/?days=7")["perf"]["rows"])

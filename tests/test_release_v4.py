@@ -178,7 +178,7 @@ def test_both_characters_ess_are_aggregated_without_key_collision(test_app):
                     "INSERT INTO ess_events(user_id,entry_id,character_id,date,amount,session_id,match_status) VALUES(1,?,?,?,?,?,'manual')",
                     (888, cid2, now.isoformat(), 4_000_000, sid),
                 )
-            html = client.get("/dashboard?days=7").text
+            html = client.get("/?days=7").text
             m = re.search(r"window\.__BOOTSTRAP__=(.*?);</script>", html, re.S)
             assert m, "dashboard bootstrap missing"
             perf = json.loads(m.group(1))["perf"]

@@ -15,7 +15,7 @@ def test_global_navigation_shell_clock_and_sync(page):
     # Tracker uses the legacy native ESI stack. Verify the final computed layout,
     # not just DOM presence, so a more-specific compatibility rule cannot silently
     # shift Sync ESI out of line with the other top-bar actions again.
-    page.goto(base + "/")
+    page.goto(base + "/tracker")
     assert page.locator('link[rel="stylesheet"]').count() == 1
     assert page.locator('link[href*="/static/app.css"]').count() == 1
     assert page.locator(".page-tracker .topbar-right").evaluate(

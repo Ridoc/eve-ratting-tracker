@@ -204,7 +204,7 @@ def test_completion_modal_realized_income_statuses_and_conditional_fields(page):
 
     page.evaluate("() => fetch('/api/session/end', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})")
     base = base_url(page)
-    page.goto(base + "/dashboard?days=7")
+    page.goto(base + "/?days=7")
     assert page.evaluate("window.__BOOTSTRAP__.perf.total_isk") == amount * 2
     page.goto(base + "/history")
     for run_id, status in zip(run_ids, ["Sold", "Ran Myself"]):
@@ -296,7 +296,7 @@ def test_esi_failure_health_layout_and_unconfigured_state(page):
     expect(page.locator("#systemStatus")).not_to_contain_text("pending bounty data")
 
     base = base_url(page)
-    page.goto(base)
+    page.goto(base + "/tracker")
     page.evaluate("""() => {
       window.DATA.esi.configured = false;
       window.DATA.esi.connected_characters = 0;
@@ -332,6 +332,43 @@ def test_history_session_edit_and_run_delete(page):
     expect(run_row).to_have_count(0)
 
 
+def test_end_session_shows_server_error_and_keeps_dialog(page):
+    start_site(page)
+    complete_site(page)
+    save_completed_site(page)
+    seen = []
+    page.route("**/api/session/end", lambda route: (seen.append(route.request.post_data_json), route.fulfill(
+        status=400, content_type="application/json", body='{"ok": false, "error": "Loot and salvage values must be between 0 and 1,000 trillion ISK."}')))
+    page.click("#endSessionBtn")
+    page.fill("#lootValue", "2000000000000000")
+    page.fill("#sessionNote", "kept note")
+    page.click("#finishSession")
+    expect(page.locator("#endSessionError")).to_contain_text("between 0 and 1,000 trillion")
+    expect(page.locator("#lootValue")).to_have_value("2,000,000,000,000,000")
+    expect(page.locator("#sessionNote")).to_have_value("kept note")
+    assert isinstance(seen[0]["session_id"], int)
+    page.unroute("**/api/session/end")
+    page.fill("#lootValue", "5000000")
+    page.click("#finishSession")
+    expect(page.locator("#endSessionBtn")).to_have_count(0)
+
+
+def test_history_session_edit_shows_server_error_and_keeps_dialog(page):
+    start_site(page)
+    complete_site(page)
+    save_completed_site(page)
+    page.click("#endSessionBtn")
+    page.click("#finishSession")
+    page.goto(base_url(page) + "/history")
+    page.locator("tr[id^='sessionRow']").first.locator("button:has-text('Edit')").click()
+    page.route("**/api/session/*", lambda route: route.fulfill(
+        status=400, content_type="application/json", body='{"ok": false, "error": "Loot and salvage values must be numbers."}') if route.request.method == "POST" else route.continue_())
+    page.fill("#sSalvage", "5000000")
+    page.click("#sessionSaveBtn")
+    expect(page.locator("#sessionError")).to_contain_text("must be numbers")
+    expect(page.locator("#sSalvage")).to_have_value("5,000,000")
+
+
 def test_character_can_be_designated_main(page):
     expect(page.locator(".participant-wrap")).to_have_count(1)
     btn = page.locator(".role-action")
@@ -352,7 +389,7 @@ def test_character_can_be_designated_main(page):
 
 def test_dashboard_performance_and_total_isk_heatmap(page):
     base = base_url(page)
-    page.goto(base + "/dashboard?days=7")
+    page.goto(base + "/?days=7")
     expect(page.locator("h1")).to_contain_text("Performance Dashboard")
     expect(page.locator("#sessionChart")).to_be_visible()
     expect(page.locator(".metric-card")).to_have_count(4)
@@ -371,7 +408,7 @@ def test_dashboard_performance_and_total_isk_heatmap(page):
     assert "day boundaries" in subtitle
     assert "UTC" in subtitle
 
-    page.goto(base + "/dashboard?days=30")
+    page.goto(base + "/?days=30")
     panel = page.locator("#totalIskPanel")
     expect(panel).to_be_visible()
     expect(panel.locator(".total-isk-summary span")).to_have_text("30-day total")

@@ -259,7 +259,7 @@ def test_history_session_update_api(test_app):
 
 def test_dashboard_main_character_and_background_smoke(test_app):
     with client(test_app) as c:
-        dashboard = c.get("/dashboard")
+        dashboard = c.get("/")
         assert dashboard.status_code == 200
         assert '"page": "dashboard"' in dashboard.text
         assert '"perf":' in dashboard.text

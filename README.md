@@ -52,29 +52,29 @@ Browse completed sites and sessions, including duration, bounty, ISK/h, bonuses,
 
 ## How to Use
 
-1. Open the tracker and **Log in with EVE Online**.
+1. Open the app and **Log in with EVE Online**. It opens on the **Dashboard**.
 2. Use **Connect Another Character** if you want to track additional characters on the same account.
-3. In **Characters**, choose which connected character should be your **Main**.
-4. Open **Tracker** and select the site, variant, and participating character(s).
+3. In **Pilots**, choose which connected character should be your **Main**.
+4. Open **Tracker** (second menu item) and select the site, variant, and participating character(s).
 5. Press **Start Site** when you begin the site. The timer starts immediately.
 6. Follow the **wave composition and trigger helper** when the selected site has confirmed helper data.
 7. When the site is finished, press **Complete Site** and record any escalation, rare spawn, or other result that applies.
-8. When you are finished ratting, end the session and add any **loot or salvage** collected during that session.
+8. When you are finished ratting, end the session (in the **Tracker**) and add any **loot or salvage** collected during that session. A session you leave open shows as a banner at the top of the **Dashboard**, where you can resume it or end it.
 9. Use **Sync ESI** when needed. Bounty and ESS information is matched to your tracked activity as ESI data becomes available.
-10. Review your results in **Dashboard**, **History**, and **Progression**.
+10. Review your results in **Dashboard**, **History**, and **Progression** (under **Pilots**).
 
 ## Ship Tracking
 
 - The ship flown is filled in from your ESI-synced character data as each site run starts. `ESI_SHIP_DETECT` only controls the manual **Detect Ship** action for an already-active run.
-- **Progression → Ship Performance** breaks down sites, pilots, average ISK/site and ISK/h, and best site by ship.
-- **Progression → Ship × Site** shows which ships perform best on which anomaly.
+- **Pilots → Progression → Ship Performance** breaks down sites, pilots, average ISK/site and ISK/h, and best site by ship.
+- **Pilots → Progression → Ship × Site** shows which ships perform best on which anomaly.
 - You can set a personal fit label per ship (e.g. "Ishtar - ratting fit") to tell builds apart in your own stats. The pasted EFT fitting text itself always stays private to you — only the label can ever be shared, and only if you opt in separately (see Corp Sharing & Privacy).
 
 ## Corp Sharing & Privacy
 
 Corp sharing is **off by default** and opt-in per character, configured in **Settings**.
 
-- When you opt a character in, the **Corp** page becomes visible to other tracker users whose characters are currently in the same player corporation as yours.
+- When you opt a character in, the **Corp compare** tab (under **History**) becomes visible to other tracker users whose characters are currently in the same player corporation as yours.
 - It shows exactly one corporation per viewer: your Main character's corporation, or — if your Main isn't currently in a player corp or hasn't synced with EVE recently — that of your earliest-connected character who is in a player corporation and has synced recently. There is no corp picker; each account can only ever see its own corp.
 - Shared data is limited to: your character/pilot name, your corporation's name, sites completed, ratting time, bounty ISK, bounty ISK/h, best ISK/h, top site, ship types flown (with per-ship pilot counts and average durations), ship × site breakdowns, and per-site median run durations (with run and pilot counts, never the site variant) — never wallet, ESS, loot/salvage, escalations, rare spawns, notes, or systems/locations.
 - Fit labels are a second, separate opt-in. When enabled, only the label you typed is shared (e.g. "Ishtar - ratting fit") — the EFT fitting text itself is never shared. Fit sharing also shares per-site run counts, average duration and ISK/h for each fit (shown on the **Statistics** page). If you turned fit sharing on before this existed, per-site results stay private until you press "Also share per-site fit stats" in Settings.

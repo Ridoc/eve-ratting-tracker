@@ -239,7 +239,7 @@ def test_history_chart_buckets_add_run_loot_on_run_end_day(isolated, client):
 def test_session_performance_rows_carry_loot_fields_and_total(isolated, client):
     app = isolated
     sid, _ = seeded_loot_run(app, session_loot=1 * MIN, session_salvage=0)
-    perf = boot_of(client.get("/dashboard?days=7"))["perf"]
+    perf = boot_of(client.get("/?days=7"))["perf"]
     row = next(r for r in perf["rows"] if r["id"] == sid)
     assert (row["run_loot"], row["run_salvage"]) == (3 * MIN, 2 * MIN)
     assert (row["session_loot"], row["session_salvage"]) == (1 * MIN, 0)

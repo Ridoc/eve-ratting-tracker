@@ -273,7 +273,7 @@ def corp_body(status, **overrides):
 
 def test_corp_compare_tab_replaces_nav_item(page, test_app):
     base = base_url(page)
-    for path in ["/", "/dashboard", "/history", "/history/corp", "/pilots/progression", "/settings", "/statistics"]:
+    for path in ["/", "/tracker", "/history", "/history/corp", "/pilots/progression", "/settings", "/statistics"]:
         page.goto(base + path)
         expect(page.locator(".side-nav a", has_text="Corp")).to_have_count(0)
     for path in ["/history", "/history/corp"]:

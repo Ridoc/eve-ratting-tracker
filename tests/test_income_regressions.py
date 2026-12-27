@@ -46,7 +46,7 @@ def test_realized_escalation_income_across_statuses_edits_and_reports(test_app):
                 assert session['total'] == amount + 10000000
                 expected_bonus_total = sum(s['bonus'] for s in history['sessions'])
                 assert sum(d['bonus'] for d in history['chart_data']) == expected_bonus_total
-                perf = boot(client, '/dashboard?days=7')['perf']
+                perf = boot(client, '/?days=7')['perf']
                 expected_total = sum(s['total'] for s in history['sessions'])
                 assert perf['total_isk'] == expected_total
                 perf_row = next(r for r in perf['rows'] if r['id'] == sid)
@@ -98,7 +98,7 @@ def test_future_sessions_excluded_from_performance(test_app):
         with sqlite3.connect(test_app['work'] / 'ratting_tracker.db') as conn:
             conn.execute('UPDATE sessions SET ended_at=? WHERE id=?',
                          ((datetime.now(timezone.utc) + timedelta(days=1)).isoformat(), sid))
-        assert boot(client, '/dashboard')['perf']['sessions'] == 0
+        assert boot(client, '/')['perf']['sessions'] == 0
 
 
 def test_cache_control_max_age_is_honored(test_app):
@@ -124,7 +124,7 @@ def test_ess_session_total_with_ess_matches_dashboard_total(test_app):
         assert session['total'] == session['bounty'] + 5000000 + session['bonus']
         assert session['ess'] == 6000000
         assert session['total_with_ess'] == session['total'] + 6000000
-        perf = boot(client, '/dashboard?days=7')['perf']
+        perf = boot(client, '/?days=7')['perf']
         perf_row = next(r for r in perf['rows'] if r['id'] == sid)
         assert perf_row['total_isk'] == session['total_with_ess']
         cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
@@ -146,7 +146,7 @@ def test_run_loot_counted_once_in_run_session_and_dashboard_totals(test_app):
         assert (session['session_loot'], session['session_salvage']) == (1000000, 500000)
         assert session['total'] == session['bounty'] + session['bonus'] + 4000000 + 2500000
         assert sum(d['loot'] for d in history['chart_data']) >= 4000000
-        perf = boot(client, '/dashboard?days=7')['perf']
+        perf = boot(client, '/?days=7')['perf']
         perf_row = next(r for r in perf['rows'] if r['id'] == sid)
         assert perf_row['total_isk'] == session['total_with_ess']
         assert perf['total_isk'] == sum(s['total_with_ess'] for s in history['sessions'] if s['site_count'] > 0)
