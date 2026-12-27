@@ -3,7 +3,7 @@
 // so tags are keyed site > variant > wave title > the row's exact names string (row[3] in site_data*.js), never by NPC name alone:
 // the same NPC carries EWAR in one wave and none in another.
 // To add or fix one: find the row in site_data*.js, add its names string under the right wave, bump the ?v= token in templates/react.html.
-// To add a tag: add it to EWAR_TAG_INFO (lower priority number = kill first) and a .ewar-<tag> rule in stats_wave.css.
+// To add a tag: add it to EWAR_TAG_INFO (lower priority number = kill first) and a .ewar-<tag> rule in app.css (stats_wave section).
 window.EWAR_TAG_INFO={scram:{label:'Scram',title:'Warp scrambler',priority:1},point:{label:'Point',title:'Warp disruptor',priority:2},web:{label:'Web',title:'Stasis webifier',priority:3},paint:{label:'Paint',title:'Target painter',priority:4},neut:{label:'Neut',title:'Energy neutralizer',priority:5}};
 window.EWAR_SOURCES={
 "Angel Forlorn Den":"https://wiki.eveuniversity.org/Angel_Forlorn_Den",

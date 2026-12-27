@@ -105,7 +105,7 @@ def test_cross_user_all_resource_boundaries_and_empty_account(isolated, monkeypa
     assert a.get("/api/dashboard").json()["favorite_sites"]==["Angel Hub"]
     # BATCH_1 (plan-spec-stats-corp-wave-enhancements.yaml): /statistics is a
     # new page route and must be walked here too (acceptance_check 3 / R18).
-    for path in ("/", "/history?analytics=1", "/dashboard", "/progression", "/progression?view=characters", "/?view=settings", "/corp", "/statistics"):
+    for path in ("/", "/history?analytics=1", "/dashboard", "/progression", "/progression?view=characters", "/?view=settings", "/corp", "/statistics", "/settings", "/pilots", "/history/corp", "/pilots/progression", "/settings/corp-sharing"):
         r=b.get(path);assert "PRIVATE-A" not in r.text and "PRIVATE-SESSION-A" not in r.text and "Pilot 1001" not in r.text
     # acceptance_check 3: /statistics must actually exist and boot for an
     # owner -- proven here so the anonymous check below is not just "the
@@ -161,6 +161,8 @@ def test_login_connect_main_logout_and_csrf(isolated,monkeypatch):
     app=isolated;a=client(app);b=client(app)
     assert a.get("/api/dashboard").status_code==401
     assert "Log in with EVE Online" in a.get("/").text
+    for newp in ("/history/corp","/pilots/progression","/settings/corp-sharing","/progression","/corp"):
+        na=a.get(newp,follow_redirects=False);assert na.status_code==200 and "Log in with EVE Online" in na.text and "__BOOTSTRAP__" not in na.text,newp
     corp_anon=a.get("/corp");assert corp_anon.status_code==200 and "Log in with EVE Online" in corp_anon.text and "corporation_id" not in corp_anon.text
     assert a.post("/access",data={"key":"old-key"}).status_code==401
     response=authenticate(app,monkeypatch,a,1001)

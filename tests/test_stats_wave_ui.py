@@ -10,11 +10,9 @@ XSS_PAYLOAD = "<img src=x onerror=window.__xss=1>"
 
 
 def base_url(page):
-    u = page.url
-    for marker in ["/dashboard", "/history", "/progression", "/statistics", "/?"]:
-        if marker in u:
-            u = u.split(marker)[0]
-    return u.rstrip("/")
+    from urllib.parse import urlsplit
+    u = urlsplit(page.url)
+    return f"{u.scheme}://{u.netloc}"
 
 
 def seed_run(test_app, *, ships_json, participants="[90000001]", bounty=10_000_000,
@@ -224,7 +222,7 @@ def test_consent_v2_reconsent_button(page, test_app):
             "UPDATE characters SET corporation_id=98000001,last_esi_sync=?,share_corp_stats=1,share_corp_fits=1,share_corp_fits_version=0 WHERE character_id=90000001",
             (datetime.now(timezone.utc).isoformat(),),
         )
-    page.goto(base_url(page) + "/?view=settings")
+    page.goto(base_url(page) + "/settings/corp-sharing")
     expect(page.locator(".corp-sharing-card")).to_be_visible()
     btn = page.locator("#corp-fits-sites-90000001")
     expect(btn).to_be_visible()
@@ -239,7 +237,7 @@ def test_consent_v2_reconsent_button(page, test_app):
 
 
 def test_corp_page_still_has_zero_selects_and_statistics_consent_phrases_present(page, test_app):
-    page.goto(base_url(page) + "/?view=settings")
+    page.goto(base_url(page) + "/settings/corp-sharing")
     expect(page.locator(".corp-sharing-card")).to_contain_text("Also shares the fit labels you typed per ship")
     expect(page.locator(".corp-sharing-card")).to_contain_text("per-site results for each fit")
     page.click(".consent-details summary")
@@ -290,7 +288,7 @@ def start_ref_site(page, anomaly="Angel Haven", variant=REF_VARIANT):
         page.click("#useSelectedSite")
         expect(page.locator("#selectedSiteName")).to_have_text(anomaly)
     if variant:
-        page.select_option("#variant", label=variant)
+        page.locator(f'.variant-card[data-variant="{variant}"]').click()
     expect(page.locator(".participant-card")).to_contain_text("Playwright Pilot")
     page.click("#startBtn")
     expect(page.locator("#completeBtn")).to_be_visible()
@@ -423,7 +421,7 @@ def test_ref_time_corp_request_counts(page, test_app):
     expect(page.locator(BOX)).to_contain_text("Corp · this site")
     assert count["n"] == 2
 
-    # completing and starting a new site: exactly one new request
+    # completing and starting a new site reuses the page-load corp data (BATCH_9: one /api/corp per page load)
     page.click("#completeBtn")
     expect(page.locator("#modalContent")).to_contain_text("Site complete")
     page.click("#saveNext")
@@ -431,7 +429,7 @@ def test_ref_time_corp_request_counts(page, test_app):
     page.click("#startBtn")
     expect(page.locator("#completeBtn")).to_be_visible()
     expect(page.locator(BOX)).to_contain_text("Corp · this site")
-    assert count["n"] == 3
+    assert count["n"] == 2
 
 
 # ---- BATCH_6: EWAR schema + renderer ----------------------------------------
@@ -708,3 +706,35 @@ def test_site_picker_preselects_faction_from_character_region(page, test_app):
     page.click("#changeSite")
     page.wait_for_timeout(500)
     assert page.locator("#siteFaction").input_value() == ""
+
+
+# ---- BATCH_15: Statistics fits every width without any horizontal slider ---------------------------------
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("width", [375, 768, 1024, 1440])
+def test_statistics_has_no_horizontal_overflow_and_period_buttons_fit(page, test_app, width):
+    for anomaly, bounty in (("Angel Haven", 36_000_000), ("Angel Hub", 20_000_000)):
+        seed_run(test_app, ships_json=own_ship_json(), bounty=bounty, anomaly=anomaly, minutes_ago=15)
+    page.set_viewport_size({"width": width, "height": 900})
+    goto_statistics(page, days=30)
+    page.wait_for_timeout(500)
+    assert page.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
+    sliders = page.evaluate("""() => [...document.querySelectorAll('.fit-site-section, .fit-site-section *')].filter(e => {
+        const o = getComputedStyle(e).overflowX;
+        return (o === 'auto' || o === 'scroll') && e.scrollWidth > e.clientWidth + 1;
+    }).map(e => e.className)""")
+    assert sliders == []
+    for label in ("7 days", "30 days"):
+        box = page.locator(".fit-site-section .progression-periods").get_by_text(label, exact=True).bounding_box()
+        assert box and box["x"] >= 0 and box["x"] + box["width"] <= width
+
+
+def test_statistics_stacked_cards_have_one_group_divider_each(page, test_app):
+    for anomaly in ("Angel Haven", "Angel Hub"):
+        seed_run(test_app, ships_json=own_ship_json(), bounty=20_000_000, anomaly=anomaly, minutes_ago=15)
+    page.set_viewport_size({"width": 375, "height": 900})
+    goto_statistics(page, days=30)
+    cells = page.locator(".fit-site-section tbody tr.site-group-start td")
+    assert cells.count() >= 2
+    assert all(w == "0px" for w in cells.evaluate_all("els => els.map(e => getComputedStyle(e).borderTopWidth)"))

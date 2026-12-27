@@ -5,7 +5,7 @@ const browserTimeZone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'Loc
 const utcOffsetLabel=()=>{const mins=-new Date().getTimezoneOffset(),sign=mins>=0?'+':'-',abs=Math.abs(mins),h=Math.floor(abs/60),m=abs%60;return `UTC${sign}${h}${m?`:${String(m).padStart(2,'0')}`:''}`};
 const localKey=v=>{const d=v instanceof Date?v:new Date(v);if(Number.isNaN(d.getTime()))return'';return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 const displayKey=k=>{const [y,m,d]=k.split('-').map(Number);return new Intl.DateTimeFormat(undefined,{month:'short',day:'2-digit'}).format(new Date(y,m-1,d,12))};
-async function getHistory(days){const r=await fetch(`/history?days=${days}`,{credentials:'same-origin'});if(!r.ok)throw new Error('History unavailable');const html=await r.text();const m=html.match(/window\.__BOOTSTRAP__=(.*?);<\/script>/s);if(!m)throw new Error('History data unavailable');return JSON.parse(m[1]).history||{}}
+async function getHistory(days){const r=await fetch(`/history?days=${days}&analytics=1`,{credentials:'same-origin'});if(!r.ok)throw new Error('History unavailable');const html=await r.text();const m=html.match(/window\.__BOOTSTRAP__=(.*?);<\/script>/s);if(!m)throw new Error('History data unavailable');return JSON.parse(m[1]).history||{}}
 /* Progression is React-owned. Do not mutate its DOM from this compatibility layer. */
 function patchProgression(){return}
 function selectedDays(){const d=Number(new URLSearchParams(location.search).get('days')||7);return d===30?30:7}

@@ -5,11 +5,9 @@ from playwright.sync_api import expect
 
 
 def base_url(page):
-    u = page.url
-    for marker in ["/dashboard", "/history", "/progression", "/?"]:
-        if marker in u:
-            u = u.split(marker)[0]
-    return u.rstrip("/")
+    from urllib.parse import urlsplit
+    u = urlsplit(page.url)
+    return f"{u.scheme}://{u.netloc}"
 
 
 def choose_site(page, anomaly):
@@ -51,7 +49,7 @@ def save_completed_site(page):
 
 def test_tracker_start_timer_pause_save_and_wave_helpers(page):
     expect(page.locator("h1")).to_contain_text("Site Tracker")
-    expect(page.locator("#trackerContent")).to_contain_text("Start Site")
+    expect(page.locator("#startBtn")).to_have_text("▶ Start")
     expect(page.locator("#changeSite")).to_be_visible()
     expect(page.locator("#selectedSiteName")).to_be_visible()
 
@@ -74,7 +72,7 @@ def test_tracker_start_timer_pause_save_and_wave_helpers(page):
     page.click("#useSelectedSite")
     expect(page.locator("#selectedSiteName")).to_have_text("Angel Haven")
     expect(page.locator(".site-favorite-chip")).to_contain_text("Angel Haven")
-    page.select_option("#variant", label="Rock Haven · Pirate Gate")
+    page.locator('.variant-card[data-variant="Rock Haven · Pirate Gate"]').click()
     expect(page.locator("#variant")).to_have_value("Rock Haven · Pirate Gate")
     dashboard = page.evaluate("() => fetch('/api/dashboard').then(r => r.json())")
     assert dashboard["favorite_sites"] == ["Angel Haven"]
@@ -107,12 +105,12 @@ def test_tracker_start_timer_pause_save_and_wave_helpers(page):
 
     time.sleep(1.15)
     page.click("#pauseBtn")
-    expect(page.locator("#pauseBtn")).to_contain_text("Resume Timer")
+    expect(page.locator("#pauseBtn")).to_contain_text("▶ Resume")
     paused = page.locator("#timer").inner_text()
     time.sleep(1.15)
     assert page.locator("#timer").inner_text() == paused
     page.click("#pauseBtn")
-    expect(page.locator("#pauseBtn")).to_contain_text("Pause Timer")
+    expect(page.locator("#pauseBtn")).to_contain_text("⏸ Pause")
     time.sleep(2.2)
     assert page.locator("#timer").inner_text() != paused
 
@@ -194,7 +192,7 @@ def test_completion_modal_realized_income_statuses_and_conditional_fields(page):
         page.fill("#escValue", str(amount))
         expect(page.locator("#escValue")).to_have_value("123,456,789")
         save_completed_site(page)
-        expect(page.locator("#trackerContent")).to_contain_text("Start Site")
+        expect(page.locator("#startBtn")).to_have_text("▶ Start")
 
         data = page.evaluate("() => fetch('/api/dashboard').then(r => r.json())")
         run = data["recent"][0]
@@ -298,19 +296,13 @@ def test_esi_failure_health_layout_and_unconfigured_state(page):
     expect(page.locator("#systemStatus")).not_to_contain_text("pending bounty data")
 
     base = base_url(page)
-    page.goto(base + "/dashboard")
-    global_status = page.locator(".global-sync-status")
-    expect(global_status).to_be_visible()
-    expect(global_status).not_to_contain_text("Next check")
-    expect(global_status).not_to_contain_text("pending bounty data")
-
     page.goto(base)
     page.evaluate("""() => {
       window.DATA.esi.configured = false;
       window.DATA.esi.connected_characters = 0;
       renderEsiStatus();
     }""")
-    expect(page.locator("#trackerContent")).to_contain_text("Start Site")
+    expect(page.locator("#startBtn")).to_have_text("▶ Start")
     expect(page.locator(".esi-stack #systemStatus")).to_contain_text("ESI not configured")
     expect(page.locator("#syncBtn")).to_be_disabled()
 

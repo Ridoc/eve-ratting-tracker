@@ -9,11 +9,9 @@ XSS_PAYLOAD = "<img src=x onerror=window.__xss=1>"
 
 
 def base_url(page):
-    u = page.url
-    for marker in ["/dashboard", "/history", "/progression", "/?"]:
-        if marker in u:
-            u = u.split(marker)[0]
-    return u.rstrip("/")
+    from urllib.parse import urlsplit
+    u = urlsplit(page.url)
+    return f"{u.scheme}://{u.netloc}"
 
 
 def choose_site(page, anomaly):

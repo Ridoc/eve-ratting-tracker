@@ -1,4 +1,5 @@
 
+import math
 import os,time,json,csv,io,statistics,base64,sqlite3,secrets,asyncio,re,hashlib,threading,unicodedata
 from collections import deque
 from datetime import datetime,timezone,timedelta
@@ -30,6 +31,7 @@ ESI_SHIP_DETECT=os.getenv("ESI_SHIP_DETECT","1")!="0"
 CORP_SHARING_ENABLED=os.getenv("CORP_SHARING_ENABLED","1")!="0"
 FIT_CONSENT_VERSION=2
 SITE_TIME_DAYS=90
+ESTIMATE_MIN_RUNS=3
 SITE_TIME_VARIANT_MAX=120
 CORP_OPTIN_AFFILIATION=os.getenv("CORP_OPTIN_AFFILIATION","1")!="0"
 
@@ -54,6 +56,17 @@ ANOMALIES=[
 "Serpentis Haven","Serpentis Sanctum","Serpentis Forsaken Sanctum"
 ]
 ESCALATIONS={
+# Lower Angel sites: wiki-confirmed 2026-12-27 (moved here from the retired beta_features.js). "(n/10)" suffixes are kept so stored run names stay stable; Burrow and the Den variants have no wiki escalation info and stay empty.
+"Angel Hideaway":["Angel Repurposed Outpost (3/10)"],
+"Angel Forsaken Hideaway":["Angel Repurposed Outpost (3/10)"],
+"Angel Refuge":["Angel's Red Light District (5/10)"],
+"Angel Den":["Angel's Red Light District (5/10)"],
+"Angel Yard":["Angel's Red Light District (5/10)"],
+"Angel Rally Point":["Angel Mineral Acquisition Outpost (6/10)"],
+"Angel Hidden Rally Point":["Angel Mineral Acquisition Outpost (6/10)"],
+"Angel Forsaken Rally Point":["Cartel Prisoner Retention","Angel Capital Staging"],
+"Angel Forlorn Rally Point":["Cartel Prisoner Retention"],
+"Angel Port":["Angel Military Operations Complex (7/10)"],
 "Angel Hub":["Cartel Prisoner Retention","Angel Capital Staging","Angel Shielded Starbase"],
 "Angel Hidden Hub":["Angel Domination Fleet Staging Point"],
 "Angel Forsaken Hub":["Angel Domination Fleet Staging Point","Angel Capital Staging","Angel Occupied Mine"],
@@ -216,7 +229,7 @@ def init_db():
         else:
             c.execute("INSERT OR IGNORE INTO esi_sync_state(id) VALUES(1)")
         ensure_col(c,"oauth_states","code_verifier TEXT")
-        for d in ["variant TEXT","session_id BIGINT","escalation_name TEXT","escalation_status TEXT","escalation_sale_value DOUBLE PRECISION DEFAULT 0","rare_spawn_type TEXT","rare_spawn_name TEXT","rare_spawn_value DOUBLE PRECISION DEFAULT 0","paused_at TEXT","paused_seconds DOUBLE PRECISION DEFAULT 0","esi_synced_at TEXT"]:
+        for d in ["variant TEXT","session_id BIGINT","escalation_name TEXT","escalation_status TEXT","escalation_sale_value DOUBLE PRECISION DEFAULT 0","loot_value DOUBLE PRECISION DEFAULT 0","salvage_value DOUBLE PRECISION DEFAULT 0","rare_spawn_type TEXT","rare_spawn_name TEXT","rare_spawn_value DOUBLE PRECISION DEFAULT 0","paused_at TEXT","paused_seconds DOUBLE PRECISION DEFAULT 0","esi_synced_at TEXT"]:
             ensure_col(c,"runs",d if USE_POSTGRES else d.replace("BIGINT","INTEGER").replace("DOUBLE PRECISION","REAL"))
         for d in ["cache_system_name TEXT","cache_ship_name TEXT","cache_region_name TEXT","last_esi_sync TEXT","character_role TEXT DEFAULT 'alt'","connected INTEGER DEFAULT 1"]:
             ensure_col(c,"characters",d)
@@ -770,6 +783,45 @@ def site_time_summary(runs,names_by_cid,*,anomaly,variant,cutoff,now):
     fits.sort(key=lambda f:(-f["runs"],f["ship"] or "",f["fit_label"] or ""))
     return {"scope":scope,"overall":_time_stats([sec for _,sec in picked]),"fits":fits}
 
+def site_bounty_estimate(runs,*,anomaly,variant,cutoff,now):
+    # Callers must pass only the current user's rows; this function does no user filtering.
+    # Variants differ in spawns, so there is deliberately no whole-site fallback: blending them would be a guess.
+    norm=lambda v:v or "Default"
+    want=norm(variant)
+    picked=[]
+    for run in runs:
+        if run["status"]!="complete" or run["anomaly"]!=anomaly or not run["ended_at"] or not run["esi_synced_at"]:continue
+        if norm(run["variant"])!=want:continue
+        try:ended=parse_iso(run["ended_at"])
+        except Exception:continue
+        if not (cutoff<=ended<=now):continue
+        seconds=effective_run_seconds(run,now)
+        bounty=money(run["combined_bounty"])
+        if seconds>0 and bounty>0:picked.append((run,seconds,bounty))
+    n=len(picked); ready=n>=ESTIMATE_MIN_RUNS
+    out={"variant":want,"runs":n,"min_runs":ESTIMATE_MIN_RUNS,"ready":ready,"days":SITE_TIME_DAYS,"unit":"fleet",
+         "avg_bounty":None,"median_bounty":None,"avg_isk_hr":None,"median_seconds":None,"per_pilot":[]}
+    if not ready:return out
+    bounties=[b for _,_,b in picked]
+    out.update(avg_bounty=sum(bounties)/n,median_bounty=statistics.median(bounties),
+        avg_isk_hr=sum(b/sec*3600 for _,sec,b in picked)/n,median_seconds=statistics.median([sec for _,sec,_ in picked]))
+    # Own figure shown beside a corp number: per pilot, by the same rule corp stats use (pilot_bounty).
+    # Character ids come only from the user's own run rows (participants), never from split keys.
+    pilots={}
+    for run,sec,_ in picked:
+        try:pids=json.loads(run["participants_json"])
+        except Exception:pids=[]
+        for cid in dict.fromkeys(pids):
+            pb=pilot_bounty(run,cid)
+            if pb is None:continue
+            pilots.setdefault(cid,[]).append((pb,sec))
+    for cid,vals in sorted(pilots.items()):
+        pn=len(vals); pr=pn>=ESTIMATE_MIN_RUNS
+        out["per_pilot"].append({"character_id":cid,"runs":pn,"ready":pr,
+            "avg_bounty":sum(b for b,_ in vals)/pn if pr else None,
+            "avg_isk_hr":sum(b/sec*3600 for b,sec in vals)/pn if pr else None})
+    return out
+
 def aggregate_pilot_entries(entries,key_fn):
     groups={}
     for e in entries:
@@ -1156,7 +1208,8 @@ def enrich(r):
     d["escalation_sales"]=money(d.get("escalation_sale_value")) if d.get("escalation_status")=="Sold" else 0
     d["escalation_loot"]=money(d.get("escalation_sale_value")) if d.get("escalation_status")=="Ran Myself" else 0
     d["bonus"]=d["escalation_sales"]+d["escalation_loot"]+money(d.get("rare_spawn_value"))
-    d["total_isk"]=money(d.get("combined_bounty"))+d["bonus"]
+    d["total_isk"]=money(d.get("combined_bounty"))+d["bonus"]+money(d.get("loot_value"))+money(d.get("salvage_value"))
+    d["bounty_state"]="confirmed" if d.get("esi_synced_at") else "pending"
     return d
 
 def session_performance(days=30):
@@ -1178,11 +1231,15 @@ def session_performance(days=30):
         rr=[r for r in runs if r["session_id"]==ses["id"]]
         if not rr:continue
         bounty=sum(money(r["combined_bounty"]) for r in rr)
-        bonus=sum((money(r["escalation_sale_value"]) if r["escalation_status"] in ("Sold", "Ran Myself") else 0)+money(r["rare_spawn_value"]) for r in rr)
+        esc_isk=sum(money(r["escalation_sale_value"]) if r["escalation_status"] in ("Sold", "Ran Myself") else 0 for r in rr)
+        rare_isk=sum(money(r["rare_spawn_value"]) for r in rr)
+        bonus=esc_isk+rare_isk
         escalation_sales=sum(enrich(r)["escalation_sales"] for r in rr)
         escalation_loot=sum(enrich(r)["escalation_loot"] for r in rr)
         ess_total=sum(money(e["amount"]) for e in ess if e["session_id"]==ses["id"])
-        loot=money(ses["loot_value"]);salvage=money(ses["salvage_value"])
+        session_loot=money(ses["loot_value"]);session_salvage=money(ses["salvage_value"])
+        run_loot=sum(money(r["loot_value"]) for r in rr);run_salvage=sum(money(r["salvage_value"]) for r in rr)
+        loot=session_loot+run_loot;salvage=session_salvage+run_salvage
         ratting=bounty+ess_total
         total=ratting+loot+salvage+bonus
         seconds=max(1,sum(effective_run_seconds(r) for r in rr))
@@ -1207,7 +1264,7 @@ def session_performance(days=30):
                                     "ess":site_ess,"ratting_isk":site_ratting,"ratting_isk_hr":site_ratting/site_seconds*3600})
         site_breakdown.sort(key=lambda s:(-s["runs"],s["anomaly"]))
         row={"id":ses["id"],"date":end.strftime("%b %d"),"ended_at":ses["ended_at"],"duration_seconds":seconds,
-             "sites":len(rr),"participants":len(participants),"bounty":bounty,"ess":ess_total,"loot":loot,"salvage":salvage,"bonus":bonus,
+             "sites":len(rr),"pending_runs":sum(1 for r in rr if not r["esi_synced_at"]),"participants":len(participants),"bounty":bounty,"ess":ess_total,"loot":loot,"salvage":salvage,"run_loot":run_loot,"run_salvage":run_salvage,"session_loot":session_loot,"session_salvage":session_salvage,"bonus":bonus,"escalation":esc_isk,"rare":rare_isk,
              "escalation_sales":escalation_sales,"escalation_loot":escalation_loot,
              "ratting_isk":ratting,"total_isk":total,"ratting_isk_hr":ratting_hr,"total_isk_hr":total_hr,"site_breakdown":site_breakdown}
         rows.append(row)
@@ -1272,7 +1329,7 @@ async def dashboard_payload():
         ses=active_session(c); sr=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} AND session_id=? ORDER BY id",(ses["id"],)).fetchall() if ses else []
     characters=[{"id":x["character_id"],"name":x["name"],"role":x["character_role"] or "alt","portrait":f"https://images.evetech.net/characters/{x['character_id']}/portrait?size=64"} for x in chars]
     today=utcnow().date()
-    stats={"today_isk":0,"today_sites":0,"today_seconds":0,"today_ess":0}
+    stats={"today_isk":0,"today_sites":0,"today_seconds":0,"today_ess":0,"today_pending_runs":0}
 
     # "Today's" wallet cards are direct ESI day totals across every currently
     # connected character. They intentionally do not depend on tracker runs,
@@ -1304,12 +1361,13 @@ async def dashboard_payload():
             e=enrich(r)
             tracked_today_bounty+=money(r["combined_bounty"])
             stats["today_sites"]+=1
+            if not r["esi_synced_at"]:stats["today_pending_runs"]+=1
             stats["today_seconds"]+=e["duration_seconds"]
     stats["avg_isk_hr"]=tracked_today_bounty/stats["today_seconds"]*3600 if stats["today_seconds"] else 0
     si=None
     if ses:
         done=[r for r in sr if r["status"]=="complete"]
-        si={"id":ses["id"],"sites":len(done),"bounty":sum(money(r["combined_bounty"]) for r in done)}
+        si={"id":ses["id"],"sites":len(done),"bounty":sum(money(r["combined_bounty"]) for r in done),"run_loot":sum(money(r["loot_value"]) for r in done),"run_salvage":sum(money(r["salvage_value"]) for r in done)}
     with db() as c:
         pending_esi=c.execute(f"SELECT COUNT(*) AS n FROM runs WHERE runs.user_id={user_id()} AND status='complete' AND esi_synced_at IS NULL").fetchone()["n"]
         last_sync=c.execute(f"SELECT MAX(last_esi_sync) AS t FROM characters WHERE characters.user_id={user_id()} AND COALESCE(connected,1)=1").fetchone()["t"]
@@ -1321,9 +1379,21 @@ async def dashboard_payload():
 
 @app.get("/",response_class=HTMLResponse)
 async def home(request:Request):
+    # Old bookmark: constant target, nothing from the request is copied into Location.
+    if request.query_params.get("view")=="settings":return RedirectResponse("/settings",302)
     payload=await dashboard_payload()
     boot={"page":"tracker","data":payload,"config_ok":bool(CLIENT_ID),"version":APP_VERSION}
     return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"Tracker"})
+
+@app.get("/settings",response_class=HTMLResponse)
+async def settings_page(request:Request):
+    payload=await dashboard_payload()
+    boot={"page":"settings","data":payload,"config_ok":bool(CLIENT_ID),"version":APP_VERSION}
+    return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"Settings"})
+
+@app.get("/settings/corp-sharing",response_class=HTMLResponse)
+async def settings_corp_sharing_page(request:Request):
+    return await settings_page(request)
 
 @app.get("/dashboard",response_class=HTMLResponse)
 async def dashboard_page(request:Request,days:int=30):
@@ -1513,7 +1583,11 @@ async def api_prepare_completion(rid:int):
         if not r["paused_at"]:
             c.execute(f"UPDATE runs SET paused_at=? WHERE runs.user_id={user_id()} AND id=?",(iso(now),rid))
         prepared=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} AND id=?",(rid,)).fetchone()
-    return JSONResponse({"ok":True,"run":enrich(prepared),"escalations":ESCALATIONS.get(prepared["anomaly"],[]),"bounty_pending":True})
+        history=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} AND anomaly=? AND status='complete' AND ended_at IS NOT NULL",(prepared["anomaly"],)).fetchall()
+    # The estimate is advisory: a malformed old row must never block completing a run.
+    try:estimate=site_bounty_estimate(history,anomaly=prepared["anomaly"],variant=prepared["variant"],cutoff=now-timedelta(days=SITE_TIME_DAYS),now=now)
+    except Exception:estimate=None
+    return JSONResponse({"ok":True,"run":enrich(prepared),"escalations":ESCALATIONS.get(prepared["anomaly"],[]),"bounty_pending":True,"estimate":estimate})
 
 @app.post("/api/run/{rid}/cancel-completion")
 async def api_cancel_completion(rid:int):
@@ -1545,30 +1619,45 @@ async def api_complete_run(rid:int):
 async def api_save_bonus(rid:int,request:Request):
     try:
         b=await request.json()
-        escalation_status=b.get("escalation_status") or None
-        values=(
-            b.get("escalation_name") or None,
-            escalation_status,
-            max(0,money(b.get("escalation_sale_value"))) if escalation_status in ("Sold", "Ran Myself") else 0,
-            b.get("rare_spawn_type") or None,
-            b.get("rare_spawn_name") or None,
-            max(0,money(b.get("rare_spawn_value"))),
-            (b.get("notes") or "").strip(),
-            rid
-        )
+        # Normalization formerly done in the browser by a legacy script: no escalation name means
+        # no status/value; no rare type means no rare name/value. inf/overflow must not poison totals.
+        if not isinstance(b,dict):return JSONResponse({"ok":False,"error":"Invalid request body."},400)
+        for key,cap in (("escalation_name",120),("escalation_status",120),("rare_spawn_type",120),("rare_spawn_name",120),("notes",2000)):
+            v=b.get(key)
+            if v is not None and (not isinstance(v,str) or len(v)>cap):return JSONResponse({"ok":False,"error":f"{key} must be text of at most {cap} characters."},400)
+        esc_name=(b.get("escalation_name") or "").strip() or None
+        escalation_status=(b.get("escalation_status") or None) if esc_name else ""
+        esc_value=max(0,money(b.get("escalation_sale_value"))) if esc_name and escalation_status in ("Sold", "Ran Myself") else 0
+        rare_type=b.get("rare_spawn_type") or None
+        rare_name=(b.get("rare_spawn_name") or "").strip() if rare_type else ""
+        rare_value=max(0,money(b.get("rare_spawn_value"))) if rare_type else 0
+        for v in (esc_value,rare_value):
+            if not math.isfinite(v) or v>1e15:return JSONResponse({"ok":False,"error":"Escalation and rare drop values must be between 0 and 1,000 trillion ISK."},400)
+        values=(esc_name,escalation_status,esc_value,rare_type,rare_name or None,rare_value,(b.get("notes") or "").strip())
+        # Present-key update: older callers omit these keys and must not zero stored values.
+        loot_sets=[];loot_vals=[]
+        for key in ("loot_value","salvage_value"):
+            if key in b:
+                v=max(0,money(b.get(key)))
+                # inf/overflow would poison every total for this user (500 on dashboard, run, CSV).
+                if not math.isfinite(v) or v>1e15:return JSONResponse({"ok":False,"error":"Loot and salvage values must be between 0 and 1,000 trillion ISK."},400)
+                loot_sets.append(f",{key}=?");loot_vals.append(v)
+        values=values+tuple(loot_vals)+(rid,)
         last_error=None
         for _ in range(3):
             try:
                 with db() as c:
                     exists=c.execute(f"SELECT id FROM runs WHERE runs.user_id={user_id()} AND id=?",(rid,)).fetchone()
                     if not exists:return JSONResponse({"ok":False,"error":"Run not found."},404)
-                    c.execute(f"""UPDATE runs SET escalation_name=?,escalation_status=?,escalation_sale_value=?,rare_spawn_type=?,rare_spawn_name=?,rare_spawn_value=?,notes=? WHERE runs.user_id={user_id()} AND id=?""",values)
+                    c.execute(f"""UPDATE runs SET escalation_name=?,escalation_status=?,escalation_sale_value=?,rare_spawn_type=?,rare_spawn_name=?,rare_spawn_value=?,notes=?{"".join(loot_sets)} WHERE runs.user_id={user_id()} AND id=?""",values)
                 return JSONResponse({"ok":True})
             except (sqlite3.OperationalError,psycopg.OperationalError) as e:
                 last_error=e
                 if USE_POSTGRES or "locked" not in str(e).lower():raise
                 time.sleep(.25)
         return JSONResponse({"ok":False,"error":"Database was busy. Please try again."},503)
+    except (TypeError,ValueError,OverflowError,AttributeError):
+        return JSONResponse({"ok":False,"error":"Invalid values in request."},400)
     except Exception as e:
         return JSONResponse({"ok":False,"error":"Unable to save the run."},500)
 
@@ -1586,7 +1675,8 @@ async def api_site_times(anomaly:str="",variant:str=""):
     with db() as c:
         runs=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} AND anomaly=? AND status='complete' AND ended_at IS NOT NULL",(anomaly,)).fetchall()
     res=site_time_summary(runs,_own_names_by_cid(),anomaly=anomaly,variant=variant,cutoff=now-timedelta(days=SITE_TIME_DAYS),now=now)
-    return JSONResponse({"ok":True,"anomaly":anomaly,"variant":variant,"days":SITE_TIME_DAYS,**res})
+    estimate=site_bounty_estimate(runs,anomaly=anomaly,variant=variant,cutoff=now-timedelta(days=SITE_TIME_DAYS),now=now)
+    return JSONResponse({"ok":True,"anomaly":anomaly,"variant":variant,"days":SITE_TIME_DAYS,**res,"estimate":estimate})
 
 @app.get("/api/run/{rid}")
 async def api_get_run(rid:int):
@@ -1954,9 +2044,7 @@ def ship_coverage(days=30,*,runs=None,names_by_cid=None):
     pending=len(all_entries)-len(entries)
     return {"entries":len(entries),"with_ship":with_ship,"pending":pending}
 
-@app.get("/progression",response_class=HTMLResponse)
-async def progression_page(request:Request,days:int=30):
-    days=30 if days==30 else 7 if days==7 else 30
+async def connected_characters_boot():
     with db() as c:chars=c.execute(f"SELECT character_id,name,COALESCE(character_role,'alt') AS character_role FROM characters WHERE characters.user_id={user_id()} AND COALESCE(connected,1)=1 ORDER BY connected_at").fetchall()
     out=[]
     for x in chars:
@@ -1965,6 +2053,24 @@ async def progression_page(request:Request,days:int=30):
         except Exception:
             p={"total_sp":0,"queue":[],"changes":[],"captured_at":None,"has_snapshot":False}
         out.append({"id":x["character_id"],"name":x["name"],"role":x["character_role"] or "alt","portrait":f"https://images.evetech.net/characters/{x['character_id']}/portrait?size=128",**p})
+    return out
+
+@app.get("/pilots",response_class=HTMLResponse)
+async def pilots_page(request:Request):
+    # Boot page id stays "characters": the page-<id> CSS class and tests key on it.
+    boot={"page":"characters","characters":await connected_characters_boot(),"version":APP_VERSION}
+    return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"Pilots"})
+
+@app.get("/progression")
+async def progression_page(request:Request,days:int=30):
+    # Old bookmark: constant targets only; the one literal query is "?days=7", nothing from the request is copied.
+    if request.query_params.get("view")=="characters":return RedirectResponse("/pilots",302)
+    return RedirectResponse("/pilots/progression?days=7" if days==7 else "/pilots/progression",302)
+
+@app.get("/pilots/progression",response_class=HTMLResponse)
+async def pilots_progression_page(request:Request,days:int=30):
+    days=30 if days==30 else 7 if days==7 else 30
+    out=await connected_characters_boot()
     with db() as c:
         ship_runs=c.execute(f"SELECT * FROM runs WHERE runs.user_id={user_id()} ").fetchall()
     ship_names_by_cid=_own_names_by_cid()
@@ -2058,10 +2164,11 @@ async def history(request:Request,days:int=7,run_page:int=1,session_page:int=1,a
         if not r["ended_at"]:continue
         k=parse_iso(r["ended_at"]).date().isoformat()
         if k in buckets:
-            buckets[k]["bounty"]+=money(r["combined_bounty"]);buckets[k]["bonus"]+=(money(r["escalation_sale_value"]) if r["escalation_status"] in ("Sold", "Ran Myself") else 0)+money(r["rare_spawn_value"]);buckets[k]["seconds"]+=effective_run_seconds(r);buckets[k]["sites"]+=1
+            buckets[k]["bounty"]+=money(r["combined_bounty"]);buckets[k]["bonus"]+=(money(r["escalation_sale_value"]) if r["escalation_status"] in ("Sold", "Ran Myself") else 0)+money(r["rare_spawn_value"]);buckets[k]["loot"]+=money(r["loot_value"]);buckets[k]["salvage"]+=money(r["salvage_value"]);buckets[k]["seconds"]+=effective_run_seconds(r);buckets[k]["sites"]+=1
     sess=[]
     for srow in ss:
-        rr=[r for r in rs if r["session_id"]==srow["id"]];d=dict(srow);d["site_count"]=len(rr);d["bounty"]=sum(money(r["combined_bounty"]) for r in rr);d["bonus"]=sum((money(r["escalation_sale_value"]) if r["escalation_status"] in ("Sold", "Ran Myself") else 0)+money(r["rare_spawn_value"]) for r in rr);d["total"]=d["bounty"]+money(srow["loot_value"])+money(srow["salvage_value"])+d["bonus"];d["systems"]=", ".join(sorted(set(r["system_name"] or "Unknown" for r in rr))) if rr else "—";span=max(0,int((parse_iso(srow["ended_at"])-parse_iso(srow["started_at"])).total_seconds()));d["duration_label"]=f"{span//3600}h {(span%3600)//60}m" if span>=3600 else f"{span//60}m";sess.append(d)
+        rr=[r for r in rs if r["session_id"]==srow["id"]];d=dict(srow);d["site_count"]=len(rr);d["bounty"]=sum(money(r["combined_bounty"]) for r in rr);d["escalation"]=sum(money(r["escalation_sale_value"]) if r["escalation_status"] in ("Sold", "Ran Myself") else 0 for r in rr);d["rare"]=sum(money(r["rare_spawn_value"]) for r in rr);d["bonus"]=d["escalation"]+d["rare"];# loot_value/salvage_value stay session-only: SessionEditModal posts them back. loot/salvage below are session + run.
+        d["run_loot"]=sum(money(r["loot_value"]) for r in rr);d["run_salvage"]=sum(money(r["salvage_value"]) for r in rr);d["session_loot"]=money(srow["loot_value"]);d["session_salvage"]=money(srow["salvage_value"]);d["loot"]=d["session_loot"]+d["run_loot"];d["salvage"]=d["session_salvage"]+d["run_salvage"];d["total"]=d["bounty"]+d["loot"]+d["salvage"]+d["bonus"];d["ess"]=sum(money(e["amount"]) for e in ess if e["session_id"]==srow["id"]);d["total_with_ess"]=d["total"]+d["ess"];d["pending_runs"]=sum(1 for r in rr if not r["esi_synced_at"]);d["systems"]=", ".join(sorted(set(r["system_name"] or "Unknown" for r in rr))) if rr else "—";span=max(0,int((parse_iso(srow["ended_at"])-parse_iso(srow["started_at"])).total_seconds()));d["duration_label"]=f"{span//3600}h {(span%3600)//60}m" if span>=3600 else f"{span//60}m";sess.append(d)
         k=parse_iso(srow["ended_at"]).date().isoformat()
         if k in buckets:buckets[k]["loot"]+=money(srow["loot_value"]);buckets[k]["salvage"]+=money(srow["salvage_value"])
     for e in ess:
@@ -2084,7 +2191,7 @@ async def history(request:Request,days:int=7,run_page:int=1,session_page:int=1,a
     boot={"page":"history","history":history_data,"version":APP_VERSION}
     return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"History"})
 
-HISTORY_CSV_COLUMNS=("run_id","session_id","started_at_utc","ended_at_utc","system","site","variant","ships","fit_labels","duration_seconds","bounty_isk","isk_per_hour","escalation","escalation_status","escalation_value_isk","rare_spawn","rare_spawn_value_isk","total_isk")
+HISTORY_CSV_COLUMNS=("run_id","session_id","started_at_utc","ended_at_utc","system","site","variant","ships","fit_labels","duration_seconds","bounty_isk","isk_per_hour","escalation","escalation_status","escalation_value_isk","rare_spawn","rare_spawn_value_isk","loot_value_isk","salvage_value_isk","total_isk")
 
 def _csv_guard(v):
     # Spreadsheet apps execute cells that start with these characters as formulas.
@@ -2106,10 +2213,10 @@ def history_csv(rows):
         x=history_row_keys(r)
         bounty=round(x["bounty"]);status=r["escalation_status"] or ""
         esc_val=round(money(r["escalation_sale_value"])) if status in ("Sold","Ran Myself") else 0
-        rare_val=round(money(r["rare_spawn_value"]))
+        rare_val=round(money(r["rare_spawn_value"]));rk=r.keys();loot_val=round(money(r["loot_value"])) if "loot_value" in rk else 0;salv_val=round(money(r["salvage_value"])) if "salvage_value" in rk else 0
         w.writerow([r["id"],r["session_id"] if r["session_id"] is not None else "",_csv_utc(r["started_at"]),_csv_utc(r["ended_at"]),
             _csv_guard(x["system_name"]),_csv_guard(x["anomaly"]),_csv_guard(x["variant"]),_csv_guard("; ".join(x["ship_names"])),_csv_guard("; ".join(x["fit_labels"])),
-            x["seconds"],bounty,round(x["isk_hr"]),_csv_guard(r["escalation_name"]),_csv_guard(status),esc_val,_csv_guard(r["rare_spawn_type"]),rare_val,bounty+esc_val+rare_val])
+            x["seconds"],bounty,round(x["isk_hr"]),_csv_guard(r["escalation_name"]),_csv_guard(status),esc_val,_csv_guard(r["rare_spawn_type"]),rare_val,loot_val,salv_val,bounty+esc_val+rare_val+loot_val+salv_val])
     return out.getvalue()
 
 @app.get("/api/history/runs.csv")
@@ -2122,8 +2229,12 @@ async def history_runs_csv(request:Request):
     name=f"eve-ratting-history-{utcnow().strftime('%Y%m%d')}.csv"
     return Response(body,media_type="text/csv",headers={"Content-Disposition":f'attachment; filename="{name}"'})
 
-@app.get("/corp",response_class=HTMLResponse)
+@app.get("/corp")
 async def corp_page(request:Request,days:int=30):
+    return RedirectResponse("/history/corp?days=7" if days==7 else "/history/corp",302)
+
+@app.get("/history/corp",response_class=HTMLResponse)
+async def history_corp_page(request:Request,days:int=30):
     days=30 if days==30 else 7 if days==7 else 30
     boot={"page":"corp","days":days,"feature_enabled":CORP_SHARING_ENABLED,"version":APP_VERSION}
     return templates.TemplateResponse(request=request,name="react.html",context={"boot":{**boot,"account":accounts.bootstrap(request)},"title":"Corp"})

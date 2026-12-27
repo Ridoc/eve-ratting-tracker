@@ -21,15 +21,13 @@ CONSENT_PHRASES = [
 
 
 def base_url(page):
-    u = page.url
-    for marker in ["/dashboard", "/history", "/progression", "/statistics", "/?"]:
-        if marker in u:
-            u = u.split(marker)[0]
-    return u.rstrip("/")
+    from urllib.parse import urlsplit
+    u = urlsplit(page.url)
+    return f"{u.scheme}://{u.netloc}"
 
 
 def goto_settings(page):
-    page.goto(base_url(page) + "/?view=settings")
+    page.goto(base_url(page) + "/settings/corp-sharing")
     expect(page.locator(".corp-sharing-card")).to_be_visible()
 
 
@@ -206,7 +204,7 @@ def test_npc_corporation_shows_notice_and_no_toggle(page, test_app):
 
 
 def test_security_access_card_shows_corp_sharing_row(page, test_app):
-    goto_settings(page)
+    page.goto(base_url(page) + "/settings")  # Preferences tab; the sharing card itself lives on /settings/corp-sharing
     row = page.locator(".setting-row", has_text="Corp sharing")
     expect(row).to_contain_text("Off by default, opt-in per character")
 
@@ -249,7 +247,7 @@ def test_stale_sync_shows_notice_with_sync_now_action_and_no_toggle(page, test_a
 
 
 def goto_corp(page, days=None):
-    url = base_url(page) + "/corp" + (f"?days={days}" if days else "")
+    url = base_url(page) + "/history/corp" + (f"?days={days}" if days else "")
     page.goto(url)
     expect(page.locator(".corp-page-card")).to_be_visible()
 
@@ -273,13 +271,15 @@ def corp_body(status, **overrides):
     return body
 
 
-def test_corp_nav_link_visible_on_every_page(page, test_app):
+def test_corp_compare_tab_replaces_nav_item(page, test_app):
     base = base_url(page)
-    for path in ["/", "/dashboard", "/history", "/progression", "/?view=settings", "/statistics"]:
+    for path in ["/", "/dashboard", "/history", "/history/corp", "/pilots/progression", "/settings", "/statistics"]:
         page.goto(base + path)
-        link = page.locator(".side-nav a", has_text="Corp")
-        expect(link).to_be_visible()
-        expect(link).to_have_attribute("href", "/corp")
+        expect(page.locator(".side-nav a", has_text="Corp")).to_have_count(0)
+    for path in ["/history", "/history/corp"]:
+        page.goto(base + path)
+        tab = page.locator(".section-tabs a", has_text="Corp compare")
+        expect(tab).to_have_attribute("href", "/history/corp")
 
 
 def test_corp_page_unverified_state(page, test_app):

@@ -38,7 +38,7 @@ Browse completed sites and sessions, including duration, bounty, ISK/h, bonuses,
 - **Reference time** card while a site runs: your own median/best completed time for that site (per ship and fit), a live "left to / over your median" delta, and corp median lines when corp sharing is on.
 - **EWAR kill-first infrastructure** for the wave helper: renders priority callouts and row badges from `static/npc_ewar_data.js` (only NPCs with a cited source are listed).
   - Add an NPC: one line in `npc_ewar_data.js` (`'<exact name>':{tags:[...],src:'https://...'}`) with a source that states the EWAR, then bump its `?v=` token in `templates/react.html`.
-  - Add a tag: an `EWAR_TAG_INFO` entry plus a `.ewar-<tag>` rule in `static/stats_wave.css`.
+  - Add a tag: an `EWAR_TAG_INFO` entry plus a `.ewar-<tag>` rule in `static/app.css` (stats_wave section).
 - **Session tracking** so multiple sites can be grouped into one ratting session.
 - **Income tracking** for bounty, ESS, loot, salvage, sold escalations, escalations run personally, and commander/rare-spawn drops.
 - **Performance dashboard** with session totals, averages, ISK/h trends, recent runs, and best-session performance.

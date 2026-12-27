@@ -1706,3 +1706,35 @@ def test_corp_site_times_defaults_to_empty_list_when_no_runs(isolated, monkeypat
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "ok"
     assert r.json()["site_times"] == []
+
+
+# ---------------------------------------------------------------------------
+# BATCH_5 (plan-spec-ux-trust-numbers, DESIGN.RUN_LOOT.privacy): per-run loot/salvage
+# values never reach a corp mate.
+# ---------------------------------------------------------------------------
+
+def test_corp_mate_never_sees_seeded_per_run_loot_or_salvage(isolated, monkeypatch):
+    app = isolated
+    a, v = api_client(app), api_client(app)
+    assert authenticate(app, monkeypatch, a, 1001).status_code == 303
+    assert authenticate(app, monkeypatch, v, 2002).status_code == 303
+    opt_in(app, a, 1001, corp_id=98000001, fits=True)
+    set_character(app, 2002, last_esi_sync=iso(now_utc() - timedelta(hours=1)))
+
+    ended = now_utc() - timedelta(minutes=10)
+    rid = seed_run_for(app, 1, [1001], started_at=iso(ended - timedelta(minutes=10)), ended_at=iso(ended),
+                       ships_json=json.dumps([ship_entry(1001, "Gila", ship_type_id=17715, fit_label="PvE")]),
+                       bounty_split_json={"1001": 6_000_000}, combined_bounty=6_000_000)
+    with app.db() as c:
+        c.execute("UPDATE runs SET loot_value=?,salvage_value=? WHERE id=?", (777_777_777, 555_555_555, rid))
+
+    fake = install_fake_esi(app, monkeypatch)
+    affiliation_route(fake, {1001: 98000001, 2002: 98000001})
+    corp_name_route(fake, 98000001, "Test Corp Alpha")
+
+    r = get_corp(v)
+    assert r.status_code == 200, r.text
+    assert [p["character_id"] for p in r.json()["pilots"]] == [1001]   # sharer is visible, so absence is meaningful
+    for needle in ("777777777", "555555555", "777_777_777", "7.77777777e"):
+        assert needle not in r.text
+    assert "loot" not in r.text.lower() and "salvage" not in r.text.lower()

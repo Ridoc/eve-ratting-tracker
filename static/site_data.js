@@ -24,7 +24,7 @@ commander:"https://wiki.eveuniversity.org/Special:Redirect/file/Icon%20bracket%2
 window.SITE_DATA={
 "Angel Hub":{variants:{
 "Small Armory":[
-["Initial Defenders",[["frigate","2–3","Elite Frigate","Arch Gistii Ambusher / Impaler / Raider"],["battleship","2–3","Battleship","Gist Malakim / Throne"],["sentry","4","Sentry","Sentry Angel II"]],""],
+["Initial Defenders",[["frigate","2–3","Elite Frigate","Arch Gistii Ambusher / Impaler / Raider"],["battleship","2–3","Battleship","Gist Malakim / Throne"],["sentry","4","Sentry","Sentry Angel II"]],"TRIGGER: last Battleship"],
 ["1st Reinforcement",[["battlecruiser","4","Battlecruiser","Gistatis Legatus / Praefectus / Primus"],["battleship","3–4","Battleship","Gist Commander / Warlord / Seraphim / Malakim"]],""],
 ["2nd Reinforcement",[["destroyer","3–4","Destroyer","Gistior Defiler / Haunter / Shatterer / Trasher"],["battlecruiser","2–3","Battlecruiser","Gistatis Legatus / Praefectus / Tribuni / Tribunus"],["battleship","4","Battleship","Gist Commander / Warlord / Seraphim / Malakim"]],""],
 ["3rd Reinforcement",[["cruiser","3","Elite Cruiser","Arch Gistum Liquidator / Marauder / Phalanx"],["battleship","4","Battleship","Gist General / Commander"],["commander","0–1","Commander Battleship","Domination Saint / Nephilim"]],"Final wave"]
@@ -37,7 +37,7 @@ window.SITE_DATA={
 ]}},
 "Angel Hidden Hub":{variants:{"Default":[
 ["Initial Fleet",[["frigate","7","Frigate","Gistii Ambusher / Hunter / Impaler / Raider"],["destroyer","4","Destroyer","Gistior Seizer / Trasher"],["cruiser","8","Cruiser","Gistum Breaker / Centurion / Marauder / Phalanx"],["battlecruiser","7","Battlecruiser","Gistatis Legatus / Tribunus"],["battleship","3","Battleship","Gist Cherubim / Seraphim"],["sentry","1","Sentry","Angel Cruise Missile Battery"]],""],
-["1st Reinforcement",[["frigate","8","Frigate / Elite Frigate","Gistii + Arch Gistii"],["cruiser","3","Cruiser","Gistum Centurion / Phalanx"]],""],
+["1st Reinforcement",[["frigate","8","Frigate / Elite Frigate","Gistii + Arch Gistii"],["cruiser","3","Cruiser","Gistum Centurion / Phalanx"]],"TRIGGER: last Cruiser"],
 ["2nd Reinforcement",[["frigate","6","Frigate / Elite Frigate","Gistii + Arch Gistii"],["destroyer","3","Destroyer","Gistior Seizer / Trasher"],["battleship","2","Battleship","Gist Nephilim / Saint"]],""],
 ["3rd Reinforcement",[["frigate","7","Frigate / Elite Frigate","Gistii + Arch Gistii"],["cruiser","1","Cruiser","Gistum Phalanx"],["battleship","3","Battleship","Gist Saint / Warlord"]],""],
 ["4th Reinforcement",[["frigate","8","Frigate / Elite Frigate","mixed"],["cruiser","3","Cruiser / Elite Cruiser","mixed"],["battleship","3","Battleship","Gist Malakim / Nephilim / Warlord"]],""],

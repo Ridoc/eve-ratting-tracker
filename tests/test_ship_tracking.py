@@ -1391,7 +1391,7 @@ def test_progression_boot_unchanged_no_fit_site_performance_key(isolated, monkey
                 ships_json=gila_fit_a_ships_json(), combined_bounty=10_000_000,
                 bounty_split_json=json.dumps({"1001": 10_000_000}), esi_synced_at="2026-09-05T12:10:00+00:00")
 
-    boot = boot_json(a.get("/progression"))
+    boot = boot_json(a.get("/pilots/progression"))
     assert "fit_site_performance" not in boot
     for key in ("page", "characters", "luck_stats", "site_performance", "ship_performance",
                 "ship_site_performance", "ship_coverage", "version"):

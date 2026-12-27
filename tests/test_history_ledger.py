@@ -646,7 +646,8 @@ import io as _io
 
 CSV_HEADER = ["run_id", "session_id", "started_at_utc", "ended_at_utc", "system", "site", "variant", "ships",
               "fit_labels", "duration_seconds", "bounty_isk", "isk_per_hour", "escalation", "escalation_status",
-              "escalation_value_isk", "rare_spawn", "rare_spawn_value_isk", "total_isk"]
+              "escalation_value_isk", "rare_spawn", "rare_spawn_value_isk", "loot_value_isk", "salvage_value_isk",
+              "total_isk"]
 CSV_URL = "/api/history/runs.csv"
 
 
@@ -897,3 +898,26 @@ def test_csv_pure_writer_header_and_rows(isolated):
     assert row["run_id"] == "7" and row["site"] == "'=Evil"
     assert row["total_isk"] == "3500000" and row["isk_per_hour"] == "2000000"
     assert "SECRETNOTE" not in out
+
+
+# ---------------------------------------------------------------------------
+# BATCH_5 TDD RED (plan-spec-ux-trust-numbers): per-run loot/salvage columns in the CSV
+# ---------------------------------------------------------------------------
+def test_csv_header_has_loot_and_salvage_before_total(csv_seeded):
+    r = get_csv(csv_seeded["client"])
+    assert r.status_code == 200
+    assert parse_csv(r.text)[0][-3:] == ["loot_value_isk", "salvage_value_isk", "total_isk"]
+
+
+def test_csv_row_total_includes_run_loot_and_salvage(isolated, monkeypatch):
+    app = isolated
+    client = api_client(app)
+    authenticate(app, monkeypatch, client, 90000001)
+    rid = insert_csv_run(app, ended=datetime(2026, 3, 4, 12, 30, 0, tzinfo=timezone.utc), bounty=3_000_000,
+                         esc_name="Hideaway", esc_status="Sold", esc_value=5_000_000,
+                         rare_type="Rare Spawn", rare_value=2_000_000)
+    with app.db() as c:
+        c.execute("UPDATE runs SET loot_value=?,salvage_value=? WHERE id=?", (4_000_000, 1_500_000, rid))
+    [row] = csv_dicts(get_csv(client).text)
+    assert row["loot_value_isk"] == "4000000" and row["salvage_value_isk"] == "1500000"
+    assert row["total_isk"] == "15500000"   # bounty + escalation + rare + loot + salvage

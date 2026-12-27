@@ -16,11 +16,9 @@ SITE_B = "Angel Haven"
 
 
 def base_url(page):
-    u = page.url
-    for marker in ["/dashboard", "/history", "/progression", "/statistics", "/?"]:
-        if marker in u:
-            u = u.split(marker)[0]
-    return u.rstrip("/")
+    from urllib.parse import urlsplit
+    u = urlsplit(page.url)
+    return f"{u.scheme}://{u.netloc}"
 
 
 def ship_json(name="Gila"):
@@ -238,7 +236,7 @@ def test_csv_link_is_visible_anchor_with_filters_and_downloads_matches(page, tes
     expect(link).to_have_count(1)
     expect(link).to_have_text("Download CSV")
     assert page.locator("button.history-csv-link").count() == 0
-    # prod_update_v3 observers hide export buttons; an <a> must survive them
+    # the CSV export is an <a> and must stay visible
     page.wait_for_timeout(1000)
     expect(link).to_be_visible()
     href = link.get_attribute("href")
@@ -262,7 +260,7 @@ def test_legacy_columns_and_td_th_alignment(page, test_app):
     expect(th(page, r"^\s*Ship")).to_have_count(1)
     expect(th(page, "Escalation")).to_have_count(1)
     expect(th(page, "Rare Spawn")).to_have_count(1)
-    # L2: the Bonus th is renamed to Escalation by site_results.js via textContent, so it must stay plain text
+    # L2: the Escalation th is plain text
     # (no sort link or other child elements) and no "Bonus" th survives the rename.
     expect(th(page, "Bonus")).to_have_count(0)
     assert th(page, "Escalation").locator("*").count() == 0
@@ -287,15 +285,14 @@ def test_first_cell_is_localized_date_and_ship_column_shows_names(page, test_app
     assert row.locator("td").nth(ship_idx).inner_text().strip() == "Gila"
 
 
-def test_react_template_links_history_ledger_css():
+def test_react_template_links_single_stylesheet_with_history_ledger_rules():
     html = (ROOT / "templates" / "react.html").read_text(encoding="utf-8")
-    assert '/static/history_ledger.css' in html
-    assert (ROOT / "static" / "history_ledger.css").exists()
+    assert html.count('rel="stylesheet"') == 1 and '/static/app.css' in html
+    assert "/* ---- history_ledger.css ---- */" in (ROOT / "static" / "app.css").read_text(encoding="utf-8")
 
 
 def test_recent_escalation_dates_survive_sorted_view(page, test_app):
-    """beta_features.js rewrites the i-th escalation row's first span from the sorted page's runs; the visible
-    date must stay the one of its own run."""
+    """Each escalation row's date must stay the one of its own run when the run table is sorted differently."""
     db = test_app["work"] / "ratting_tracker.db"
     old = seed_run(test_app, anomaly="Angel Hub", ships_json="[]", bounty=90_000_000, minutes_ago=60 * 24 * 3)
     new = seed_run(test_app, anomaly="Angel Hub", ships_json="[]", bounty=1_000_000, minutes_ago=60)
@@ -310,7 +307,7 @@ def test_recent_escalation_dates_survive_sorted_view(page, test_app):
         expected[rows.nth(i).locator("b").inner_text()] = rows.nth(i).locator("time").inner_text()
     assert expected["Old Fortress"] != expected["New Fortress"]
     goto_history(page, "days=30&sort=bounty&dir=desc")  # page order is old-first, recency order is new-first
-    page.wait_for_timeout(1500)  # let the legacy MutationObserver scripts run
+    page.wait_for_timeout(300)
     rows = page.locator(".escalation-list > div:not([hidden])")
     expect(rows).to_have_count(2)
     for i in range(2):

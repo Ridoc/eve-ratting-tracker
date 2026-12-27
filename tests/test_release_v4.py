@@ -8,11 +8,9 @@ from playwright.sync_api import expect
 
 
 def base_url(page):
-    u = page.url
-    for marker in ["/dashboard", "/history", "/progression", "/?"]:
-        if marker in u:
-            u = u.split(marker)[0]
-    return u.rstrip("/")
+    from urllib.parse import urlsplit
+    u = urlsplit(page.url)
+    return f"{u.scheme}://{u.netloc}"
 
 
 def upsert_alt(test_app, cid=90000002, name="Second Pilot", connected=1):
@@ -132,7 +130,7 @@ def test_remove_character_preserves_historical_run(page, test_app):
              now.isoformat()),
         )
         rid = c.execute("SELECT id FROM runs WHERE notes='historical-alt-run'").fetchone()[0]
-    page.goto(base_url(page) + "/progression?view=characters")
+    page.goto(base_url(page) + "/pilots")
     card = page.locator(".character-card-xl").filter(has_text="Second Pilot")
     expect(card).to_be_visible()
     page.once("dialog", lambda d: d.accept())

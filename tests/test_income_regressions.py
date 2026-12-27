@@ -34,7 +34,7 @@ def test_realized_escalation_income_across_statuses_edits_and_reports(test_app):
             for amount in [30000000, 45000000, 0]:
                 response = client.post(f'/api/run/{rid}/bonus', json={
                     'escalation_name': 'Angel Capital Staging', 'escalation_status': status,
-                    'escalation_sale_value': amount, 'rare_spawn_value': 5000000})
+                    'escalation_sale_value': amount, 'rare_spawn_type': 'Commander', 'rare_spawn_value': 5000000})
                 assert response.status_code == 200
                 saved = client.get(f'/api/run/{rid}').json()['run']
                 assert saved['escalation_sale_value'] == amount
@@ -110,3 +110,43 @@ expiry = app.esi_cache_expiry({'cache-control': 'public, max-age=1800'})
 assert 1799 <= (expiry - before).total_seconds() <= 1801
 """
     subprocess.run([sys.executable, '-c', code], cwd=test_app['work'], env=env, check=True, capture_output=True)
+
+
+def test_ess_session_total_with_ess_matches_dashboard_total(test_app):
+    with httpx.Client(cookies=test_app["cookies"], headers=test_app["headers"], base_url=test_app['base_url'], trust_env=False) as client:
+        _, sid = completed_run(client)
+        assert client.post('/api/session/end', json={'loot_value': 2000000, 'salvage_value': 3000000}).status_code == 200
+        with sqlite3.connect(test_app['work'] / 'ratting_tracker.db') as conn:
+            conn.execute('INSERT INTO ess_events(user_id,entry_id,character_id,date,amount,session_id,match_status) VALUES(1,?,?,?,?,?,?)',
+                         (770001, 90000001, datetime.now(timezone.utc).isoformat(), 6000000, sid, 'auto'))
+        history = boot(client, '/history')['history']
+        session = next(s for s in history['sessions'] if s['id'] == sid)
+        assert session['total'] == session['bounty'] + 5000000 + session['bonus']
+        assert session['ess'] == 6000000
+        assert session['total_with_ess'] == session['total'] + 6000000
+        perf = boot(client, '/dashboard?days=7')['perf']
+        perf_row = next(r for r in perf['rows'] if r['id'] == sid)
+        assert perf_row['total_isk'] == session['total_with_ess']
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+        runful = [s for s in history['sessions'] if s['site_count'] > 0 and cutoff <= s['ended_at'] <= datetime.now(timezone.utc).isoformat()]
+        assert perf['total_isk'] == sum(s['total_with_ess'] for s in runful)
+
+
+def test_run_loot_counted_once_in_run_session_and_dashboard_totals(test_app):
+    """BATCH_5 (DESIGN.RUN_LOOT): per-run loot + session loot are two separate inputs, each summed once."""
+    with httpx.Client(cookies=test_app["cookies"], headers=test_app["headers"], base_url=test_app['base_url'], trust_env=False) as client:
+        rid, sid = completed_run(client)
+        assert client.post(f'/api/run/{rid}/bonus', json={'loot_value': 3000000, 'salvage_value': 2000000}).status_code == 200
+        run = client.get(f'/api/run/{rid}').json()['run']
+        assert run['total_isk'] == run['combined_bounty'] + 5000000
+        assert client.post('/api/session/end', json={'loot_value': 1000000, 'salvage_value': 500000}).status_code == 200
+        history = boot(client, '/history')['history']
+        session = next(s for s in history['sessions'] if s['id'] == sid)
+        assert (session['run_loot'], session['run_salvage']) == (3000000, 2000000)
+        assert (session['session_loot'], session['session_salvage']) == (1000000, 500000)
+        assert session['total'] == session['bounty'] + session['bonus'] + 4000000 + 2500000
+        assert sum(d['loot'] for d in history['chart_data']) >= 4000000
+        perf = boot(client, '/dashboard?days=7')['perf']
+        perf_row = next(r for r in perf['rows'] if r['id'] == sid)
+        assert perf_row['total_isk'] == session['total_with_ess']
+        assert perf['total_isk'] == sum(s['total_with_ess'] for s in history['sessions'] if s['site_count'] > 0)

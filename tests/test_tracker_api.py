@@ -220,7 +220,7 @@ def test_run_and_session_deletion_are_responsive_under_immediate_restart(test_ap
 def test_progression_renders_empty_and_cached_snapshot(test_app):
     db = test_app["work"] / "ratting_tracker.db"
     with client(test_app) as c:
-        empty = c.get("/progression")
+        empty = c.get("/pilots/progression")
         assert empty.status_code == 200
         assert '"page": "progression"' in empty.text
 
@@ -233,7 +233,7 @@ def test_progression_renders_empty_and_cached_snapshot(test_app):
                  '[{"skill_id": 3300, "finished_level": 4, "finish_date": "2026-09-06T12:00:00Z"}]'),
             )
 
-        populated = c.get("/progression")
+        populated = c.get("/pilots/progression")
         assert populated.status_code == 200
         assert '"total_sp": 1234567' in populated.text
         assert '"skill": "Gunnery"' in populated.text
