@@ -1,0 +1,255 @@
+# plan-spec-history-ledger-ux.yaml
+PLAN: history-ledger-ux
+CRITIQUE_REQUIRED: true
+REPO: /home/zeno/projects/eve-ratting-tracker-fork   # origin github.com/Ridoc/eve-ratting-tracker, branch main @ 2f0c1cd, APP_VERSION 10.0.0 (app.py:20)
+GOAL:
+  G1: sortable columns on the History site-runs table (date, system, site, ship, duration, bounty, ISK/h)
+  G2: structured filters on the same table (free text, site, ship, date range)
+  G3: CSV export of the full filtered + sorted result set
+CONTEXT: competitor gap from eve-ded-tracker (sortable ledger + CSV); read-only reporting over existing runs data
+EXECUTION_NOTES:
+  - never edit text above "# CRITIQUE-LOG" except [ ] -> [x] marks (any other edit voids approval)
+  - report BASELINE failures in chat, not in this file
+  - this file is untracked; do not stage/commit it unless the user asks
+  - legacy scripts static/site_results.js, static/beta_features.js, static/prod_update_v3.js, static/release_v4.js stay UNEDITED; the plan works around them (DESIGN.LEGACY_DOM_CONTRACT)
+
+PREREQ_AGENTS:
+  product-owner: NOT_NEEDED (defined three-part feature, scope fixed by caller)
+  ux-designer: NOT_NEEDED (extends existing .history-filterbar + table + button/select patterns in static/react/main.tsx:18; no new page or flow). Main may still run it if the user wants a different filter layout; fold output into BATCH_3
+
+ARCHITECTURE_DECISION:  # the one decision this plan has to get right
+  FINDING: history data is NOT all client-side
+    - /history paginates server-side at 30 runs per page; BOOT.history.runs holds only the current page slice (app.py:1879 runs_per_page=30; app.py:1903 run_slice; app.py:1910 "runs": [enrich(r) for r in run_slice])
+    - BOOT.history.analytics_runs covers only the last days+2 days (app.py:1906-1907), so it cannot back an all-history table either
+    - the current text box filters "this page" only (main.tsx:18 placeholder + runs.filter); client-side sort/filter/CSV would act on 30 rows and mislead
+  DECISION: server-side filter + sort inside the EXISTING SSR /history route, applied in Python to the full completed-run list the route ALREADY loads (app.py:1881, no LIMIT), BEFORE the existing pagination slice
+    - zero new SQL, zero schema change; same sqlite/postgres behaviour because no dialect-specific SQL is added
+    - URL query params carry the state -> bookmarkable; pager/sort/filter = full navigations, the pattern the page already uses (main.tsx:18 Pager + 7/30-day links are plain hrefs)
+    - BOOT.history.runs stays == the rendered rows, which three legacy DOM-mutating scripts depend on (DESIGN.LEGACY_DOM_CONTRACT)
+  REJECTED: ship ALL runs to the client (new JSON endpoint or unpaged BOOT) -> unbounded payload; legacy MutationObserver scripts iterate BOOT.history.runs and query #runRow<id> on every DOM mutation (site_results.js:80, beta_features.js:65, prod_update_v3.js:11) -> O(all runs) work per mutation; React re-sorting rows whose cells those scripts rewrote via innerHTML/textContent (site_results.js:69,86) risks reconciliation errors
+  CSV: one new authenticated GET /api/history/runs.csv, generated server-side from the same helper
+    - a server round-trip is unavoidable for the full filtered set because the client only holds one page; generating CSV server-side keeps one code path, is pytest-testable, and avoids shipping a JSON copy of the whole history to the browser
+    - this deviates from the caller's "client-side Blob" suggestion on purpose (OPEN_QUESTIONS Q1)
+
+OPEN_QUESTIONS:  # defaults applied; main surfaces these with the plan
+  Q1_CSV_LOCATION: server-generated CSV (default) vs client Blob built from a new JSON endpoint. DEFAULT server (reasons above)
+  Q2_DATE_SEMANTICS: date range = browser-local calendar days (matches the localized Date column, beta_features.js:65) vs EVE/UTC days. DEFAULT browser-local via tzo param
+  Q3_SEARCH_TRIGGER: free-text search moves from live-as-you-type (this page only) to submit on Enter/Apply (all history). DEFAULT submit
+  Q4_CSV_CONTENT: CSV excludes notes, pilot/character names, pasted EFT text. DEFAULT exclude (own data, so trivial to add later)
+  Q5_SHIP_COLUMN: add a read-only Ship column so ship filter/sort is visible. DEFAULT yes (display of existing runs.ships_json only; ship tracking untouched)
+
+SETUP:  # main session, before BATCH_1; nothing touches production
+  - git -C /home/zeno/projects/eve-ratting-tracker-fork switch -c feat/history-ledger-ux
+  - uv venv --python 3.12 /home/zeno/projects/eve-ratting-tracker-fork/.venv   # CI uses 3.12 (.github/workflows/test.yml); system python is 3.14; .venv/ is gitignored (.gitignore)
+  - uv pip install --python /home/zeno/projects/eve-ratting-tracker-fork/.venv/bin/python -r requirements.txt -r requirements-test.txt
+  - /home/zeno/projects/eve-ratting-tracker-fork/.venv/bin/python -m playwright install chromium   # no chromium on PATH on this host; conftest.py:148-163 falls back to playwright's bundled browser
+  - cd /home/zeno/projects/eve-ratting-tracker-fork && npm ci --no-audit --no-fund   # no node_modules in the fork yet
+  - docker run -d --rm --name eve-tracker-test-pg -e POSTGRES_USER=tracker_test -e POSTGRES_PASSWORD=test_only_password -e POSTGRES_DB=tracker_test -p 127.0.0.1:55432:5432 postgres:16   # disposable; reuse if already running; NEVER point tests at prod
+  - BASELINE: run TEST_CMD once before any edit; batches must not add failures beyond BASELINE
+TEST_CMD: "cd /home/zeno/projects/eve-ratting-tracker-fork && npm run build:frontend && ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55432/tracker_test .venv/bin/python -m pytest tests -v --tb=short"
+FAST_CMD: "cd /home/zeno/projects/eve-ratting-tracker-fork && npm run build:frontend && ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55432/tracker_test .venv/bin/python -m pytest tests/test_history_ledger.py -v --tb=short"   # inner loop for BATCH_1/BATCH_2 only -- tests/test_history_ledger_ui.py does not exist until BATCH_3 creates it, so BATCH_3's inner loop appends it to this same pytest invocation; qa-tester always runs TEST_CMD (the full suite)
+TEST_CMD_RULE: for BATCH_2 the postgres params of the isolated fixtures must RUN, not skip; if docker is unavailable, stop and tell the user instead of passing on sqlite alone
+BROWSER_QA_BOOT:  # never real SSO; 127.0.0.1:8000 is taken on this host (gcf_app)
+  - workdir = new empty dir under the session scratchpad; copy app.py, accounts.py, static, templates into it (as tests/conftest.py:44-50)
+  - env as tests/conftest.py:54-72 -> TRACKER_HOST=127.0.0.1, TRACKER_DB_PATH=<workdir>/ratting_tracker.db, DATABASE_URL="", APP_ACCESS_KEY="", TRACKER_PORT=<free port, never 8000>, EVE_CLIENT_ID=test-client-id, EVE_CLIENT_SECRET="", EVE_CALLBACK_URL=http://127.0.0.1:<port>/callback, ESI_AUTO_SYNC_INITIAL_DELAY_SECONDS=3600, ESI_SHIP_DETECT=0, CORP_OPTIN_AFFILIATION=0
+  - start /home/zeno/projects/eve-ratting-tracker-fork/.venv/bin/python app.py with cwd=workdir; wait for GET /health 200
+  - seed as tests/conftest.py:103-133 (user 1, account_sync_state, auth_sessions = sha256 of a random token + csrf, character 90000001 "Playwright Pilot", type_names/esi_cache rows) + >=35 complete runs across >=3 anomalies, ships Praxis/Gila/none, ended_at spread over >=10 days, one run with an escalation and one with a rare spawn; set cookie tracker_session=<raw token> on 127.0.0.1
+  - never click Sync ESI; stop only the server process it started; delete the workdir
+
+ASSUMPTIONS:
+  A1: VERIFIED app.py:1877-1912 -> /history loads ALL complete runs (1881, no LIMIT), pages them 30/page in Python (1879,1901-1903), and puts only the slice in BOOT.history.runs (1910); non-analytics mode
+  A2: VERIFIED app.py:1906-1910 -> analytics=1 returns analytics_runs (days+2 window) as runs; release_v4.js:9-10 rewrites fetch('/history?days=N') to analytics=1 for next_update_v2.js:8 and prod_update_v3.js:14 -> analytics mode must stay byte-for-byte unchanged
+  A3: VERIFIED app.py:1082-1094 enrich -> isk_hr = combined_bounty/effective seconds*3600 (1085); ships list without fit_eft (1087); duration_label from effective_run_seconds (1074-1080)
+  A4: VERIFIED app.py:633-654 normalize_run_ships -> tolerates null/malformed JSON; legacy entries carry ship name but ship_type_id None (649-652) -> ship NAME is the only key present on every entry; ship filter/sort is name-based (casefold)
+  A5: VERIFIED main.tsx:18 HistoryPage -> columns Date|System|Anomaly|Variant|Time|Bounty|ISK/hr|Bonus|Outcome|actions; q state filters the current page only; Pager hrefs /history?days&run_page&session_page; 7/30-day links inside .history-filterbar
+  A6: VERIFIED static/site_results.js:61-96 -> on /history, renames the th whose text is "Bonus" to "Escalation" via textContent (69), inserts a "Rare Spawn" th + td per #runRow<id> (71-92) and rewrites the Bonus td via innerHTML (86); index computed dynamically from thead (65-66); runs looked up in BOOT.history.runs (44)
+  A7: VERIFIED static/beta_features.js:62-66 + static/prod_update_v3.js:11 -> both overwrite the FIRST td of each #runRow<id> listed in BOOT.history.runs with a localized date
+  A8: VERIFIED static/prod_update_v3.js:10 -> on /history hides every <button> whose text matches /export/i, on every DOM mutation (17-18); <a> elements are not matched; loaded via static/eve_shell.js:9-11
+  A9: VERIFIED accounts.py:215-238 -> any /api/* request without a session gets 401 JSON; every non-static response gets Cache-Control "no-store, private"; GET needs no CSRF (225)
+  A10: VERIFIED templates/react.html:18 -> BOOT injected via boot|tojson|safe; Jinja2's tojson escapes < > & ' as < etc., so reflected filter strings cannot close the <script> (library behaviour; BATCH_1 test pins it)
+  A11: VERIFIED templates/react.html:24 app.js?v={{ boot.version }}-corp1; VERSION stays 10.0.0 -> the suffix must change or browsers keep the old bundle; tests/test_ship_ui.py:213 requires the pattern \?v=.+-[a-z]+\d+$
+  A12: VERIFIED tests/test_release_v4.py:39-81 -> 35 seeded runs => "Page 1 of 2", 30 .history-main tbody tr, Next -> run_page=2, 5 rows; must pass unchanged
+  A13: VERIFIED grep static/*.js (excluding react/app.js) -> no legacy consumer reads run_pages/run_total/runs_per_page; BOOT changes are additive
+  A14: VERIFIED static/v10.css:15 -> .history-filterbar{display:flex;gap:8px} and .history-filterbar input{flex:1} -> needs a small override for date inputs/selects
+  A15: VERIFIED tests/test_accounts.py:17-58 + tests/test_ship_tracking.py:22-50 -> isolated fixture (sqlite + postgres params) with in-process TestClient and mocked SSO is the convention for route tests; tests/conftest.py subprocess test_app + page fixtures for Playwright
+  A16: UNVERIFIED performance -> one extra O(n) pass (json.loads ships_json + 2 parse_iso per run) on each /history load is negligible next to the existing O(sessions x runs) loop at app.py:1893; not measured on a large account
+  A17: UNVERIFIED docker on this host can start postgres:16 on 127.0.0.1:55432 (docker present, port currently free, used by the prior plan's SETUP)
+
+DESIGN:
+  HISTORY_PARAMS:  # parse_history_filters(qp) -> dict; pure; qp is any Mapping (request.query_params or dict); reads qp.get(name) only; NEVER raises, NEVER 422
+    q: str.strip()[:100]
+    site: str.strip()[:100]
+    ship: str.strip()[:100]
+    date_from, date_to: fullmatch r"\d{4}-\d{2}-\d{2}" AND datetime.strptime(v,"%Y-%m-%d") succeeds -> kept as "YYYY-MM-DD", else ""; both set and from > to -> swapped
+    tzo: minutes EAST of UTC (= -Date.getTimezoneOffset()); fullmatch r"-?\d{1,4}" -> int clamped to [-840,840], else 0
+    sort: one of HISTORY_SORT_KEYS=("date","site","system","ship","duration","bounty","isk_hr"), else "date"
+    dir: "asc"|"desc", else HISTORY_DEFAULT_DIR[sort]  # date,duration,bounty,isk_hr -> desc; site,system,ship -> asc
+    returns: {q,site,ship,date_from,date_to,tzo,sort,dir,active}  # active = bool(q or site or ship or date_from or date_to)
+    NOTE: route reads request.query_params, not typed FastAPI params, so a bad bookmark never 422s the page; "dir"/"from" never shadow Python names
+  ROW_KEYS:  # history_row_keys(r) -> dict; pure; one pass per run; r is sqlite3.Row or psycopg dict_row, accessed only via r["col"]
+    ship_names: distinct non-empty str(e["ship"]).strip() over normalize_run_ships(r["ships_json"]), deduped by casefold (first-seen casing), sorted casefold
+    fit_labels: same rule over e["fit_label"]
+    ended: parse_iso(r["ended_at"]) made UTC-aware (naive -> UTC); None if missing/unparseable (try/except)
+    seconds: effective_run_seconds(r) (try/except -> 0)
+    bounty: money(r["combined_bounty"]); isk_hr: bounty/seconds*3600 if seconds else 0   # identical to enrich app.py:1085
+    anomaly, variant, system_name: str or ""
+  FILTER_RULES:  # filter_sort_history_runs(rows, f, keys=None) -> list[row]; AND of every set filter; f is the dict parse_history_filters returns (f["q"] etc, not attribute access)
+    q: f["q"].casefold() is a substring of " ".join([anomaly, variant, system_name, *ship_names, *fit_labels]).casefold()
+    site: anomaly.casefold() == f["site"].casefold()
+    ship: any(n.casefold() == f["ship"].casefold() for n in ship_names)
+    date: any bound set -> ended is not None AND date_from <= (ended + timedelta(minutes=tzo)).date() <= date_to (a missing bound is open)
+  SORT_RULES:
+    keys: date -> ended | site -> (anomaly.casefold(), variant.casefold()) | system -> system_name.casefold() | ship -> "\x00".join(casefolded ship_names) | duration -> seconds | bounty -> bounty | isk_hr -> isk_hr
+    missing value (None, "", no ships) -> after all present rows in BOTH directions
+    ties -> ended desc, then id desc, in BOTH directions (pre-sort by tiebreak, then stable sorted(..., reverse=dir=="desc"))
+    default (no params) = sort date desc -> same visible order as today's SQL ORDER BY ended_at DESC (app.py:1881) for distinct ended_at values
+  FILTER_OPTIONS:  # history_filter_options(keys) -> {"sites":[...], "ships":[...]}
+    from ALL completed runs (not the filtered set); sites = distinct non-empty anomaly; ships = distinct ship_names; both deduped by casefold, sorted casefold
+  ROUTE_CONTRACT:  # /history (app.py:1877)
+    - f = parse_history_filters(request.query_params); keys built once for rs, keyed by r["id"] (never by the row object itself -- psycopg's dict_row rows are unhashable dicts on postgres, unlike sqlite3.Row)
+    - analytics truthy -> no filtering/sorting at all (filtered = rs); runs/sessions/ess/analytics_* unchanged (A2)
+    - else filtered = filter_sort_history_runs(rs, f, keys); run_pages = max(1, ceil(len(filtered)/30)); run_page clamped as today; run_slice taken from filtered
+    - UNCHANGED, still from rs: run_total, summary.avg_duration_seconds, summary.total_bonus, chart_data, recent_escalations, sessions + session pager, ess
+    - ADDITIVE BOOT.history keys: filters {q,site,ship,date_from,date_to,tzo,sort,dir}, filter_active, filter_options {sites,ships}, run_filtered_total
+    - shared query helper _history_completed_runs(c) = the exact SELECT at app.py:1881, reused by CSV_ENDPOINT
+  CSV_ENDPOINT:  # GET /api/history/runs.csv, defined right after the /history route
+    - params: HISTORY_PARAMS only (days/run_page/session_page/analytics ignored)
+    - rows = filter_sort_history_runs(_history_completed_runs(c), f): ALL matching runs of the current user, no paging
+    - DB_PROCESS_LOCK scope: fetchall the rows inside `with db()`, then exit the lock before filtering, sorting and writing the CSV (as /history already does) -- DB_PROCESS_LOCK is a process-wide RLock (app.py:89,108-126), so a large export must not hold it while building the file
+    - response: Response(body, media_type="text/csv") -> Content-Type text/csv; charset=utf-8; Content-Disposition: attachment; filename="eve-ratting-history-<UTC YYYYMMDD>.csv" (constant ASCII, no user input); middleware adds no-store (A9)
+    - body: csv.writer default dialect (CRLF, QUOTE_MINIMAL), utf-8, no BOM; header row always present, also for 0 rows
+    - COLUMNS (fixed order): run_id, session_id, started_at_utc, ended_at_utc, system, site, variant, ships, fit_labels, duration_seconds, bounty_isk, isk_per_hour, escalation, escalation_status, escalation_value_isk, rare_spawn, rare_spawn_value_isk, total_isk
+    - VALUES: *_utc = parsed timestamp in UTC .isoformat(timespec="seconds") or "" | ships/fit_labels = ROW_KEYS lists joined "; " | duration_seconds = seconds | bounty_isk, isk_per_hour, total_isk = round() to int | escalation_value_isk = money(r["escalation_sale_value"]) if escalation_status in ("Sold","Ran Myself") else 0 (money() wrapper for consistency with every other occurrence of this exact ternary: app.py:1090-91,1115,1474,1890,1893,1904) | rare_spawn_value_isk = money(rare_spawn_value) | total_isk = bounty_isk + escalation_value_isk + rare_spawn_value_isk (computed directly, NOT via enrich(r) -- enrich does an unguarded json.loads(participants_json) (app.py:1086) that would 500 the whole export on one malformed row; /history only ever enriches a 30-row page slice, never the full filtered set)
+    - FORMULA_GUARD: text columns (system, site, variant, ships, fit_labels, escalation, escalation_status, rare_spawn) starting with one of = + - @ TAB CR -> prefixed with "'"; numeric columns never altered
+    - NEVER in CSV: notes, participants/character names, fit_eft, bounty_split_json, user ids
+  FRONTEND:  # static/react/main.tsx HistoryPage (:18) + small helpers defined just above it
+    HISTORY_HREF: historyHref(h, over) -> "/history?" + URLSearchParams
+      base = {days: h.days||7, q, site, ship, date_from, date_to (from h.filters), tzo (only if a date bound is set), sort+dir (omitted when date/desc), run_page: h.run_page, session_page: h.session_page}
+      merged = {...base, ...over}; drop "", null, undefined; drop tzo when merged has no date bound
+    CSV_HREF: "/api/history/runs.csv?" + the same q/site/ship/date_from/date_to/tzo/sort/dir (no days/pages)
+    SORT_TH: <th aria-sort={active ? (dir=="asc" ? "ascending" : "descending") : "none"}><a className="sort-link" href={historyHref(h,{sort:k, dir:next, run_page:1})}>{label}<span className="sort-ind" aria-hidden="true">{active ? (dir=="asc" ? " ▲" : " ▼") : ""}</span></a></th>
+      next = active ? flip(dir) : DEFAULT_DIR[k] (mirror of HISTORY_DEFAULT_DIR); active = h.filters.sort == k
+    COLUMNS: Date[date] | System[system] | Anomaly[site] | Variant | Ship[ship] NEW | Time[duration] | Bounty[bounty] | ISK/hr[isk_hr] | Bonus | Outcome | (actions)
+      Ship td = ship names from r.ships, distinct, joined ", ", else "—"
+    FILTER_FORM: <form className="history-filterbar" role="search" aria-label="Filter site history" onSubmit -> preventDefault; read FormData; location.assign(historyHref(h,{q,site,ship,date_from,date_to, tzo: -new Date().getTimezoneOffset(), run_page:1}))>
+      input name=q defaultValue=filters.q, aria-label, placeholder "Search anomaly, variant, system, ship or fit"
+      select name=site: <option value="">All sites</option> + filter_options.sites; select name=ship: <option value="">All ships</option> + filter_options.ships; if the active value is missing from its list, add it as an option so the control reflects the active filter
+      <label className="history-date">From <input type="date" name="date_from"/></label> <label className="history-date">To <input type="date" name="date_to"/></label> (defaultValue from filters)
+      <button type="submit" className="secondary">Apply</button>; filter_active -> <a className="button secondary" href={historyHref(h,{q:"",site:"",ship:"",date_from:"",date_to:"",run_page:1})}>Clear</a>
+      7 days / 30 days links -> historyHref(h,{days:N, run_page:1, session_page:1}) (filters and sort kept)
+      <a className="button secondary history-csv-link" href={CSV_HREF} download>Download CSV</a>
+    REMOVE: q useState and client-side runs.filter -> render runs (already the server-filtered page) directly
+    COUNT: .history-page-count -> filter_active ? `${run_filtered_total} of ${run_total} runs` : `${run_total} runs`
+    EMPTY: runs.length==0 -> <div className="empty"> after .table-wrap, before the Pager, OUTSIDE tbody: filter_active ? "No runs match these filters." + Clear link : "No completed sites yet."
+    PAGER: href(rp,sp) -> historyHref(h,{run_page:rp, session_page:sp}); "← Previous" / "Next →" text unchanged (test_release_v4.py:79)
+  LEGACY_DOM_CONTRACT:  # invariants that keep A6-A8 working; each is pinned by a BATCH_3 test
+    L1: Date stays the FIRST column (A7)
+    L2: the "Bonus" th stays plain text "Bonus", never sortable, no child elements (A6 renames it by textContent)
+    L3: every #runRow<id> renders exactly one td per React th (A6 maps td by thead index)
+    L4: a row's rendered cell output stays stable for the page's lifetime, with no client state feeding the cells; sort/filter/page = navigation (A6 innerHTML rewrites stay safe even though setModal re-renders HistoryPage)
+    L5: the CSV control is an <a>, never a <button> (A8)
+    L6: BOOT.history.runs == the rows on screen (A6, A7)
+    # L7 was dropped: beta_features.js:67 does `q('span', escRows[i])` with NO bounds check, and q's default param is `(s,r=document)=>r.querySelector(s)` -- making `.escalation-list > div` match nothing (e.g. by switching to a non-div element) does not neutralize the loop, it makes EVERY escRows[i] undefined, which triggers q's document-wide default and overwrites the first unrelated <span> on the whole page on every /history load with >=1 escalation run. That is worse than the original bug (see R13).
+  CSS:  # static/history_ledger.css NEW, linked in templates/react.html after corp_sharing.css (:14) with ?v=history-ledger-1
+    .history-filterbar{flex-wrap:wrap;align-items:center} | .history-filterbar input[type=date],.history-filterbar select{flex:0 0 auto} | .history-filterbar input[name=q]{flex:1 1 220px;min-width:180px} | .history-filterbar .history-date{display:inline-flex;align-items:center;gap:6px} | .history-main th .sort-link{color:inherit;text-decoration:none;white-space:nowrap} | :hover/:focus-visible -> underline
+  CACHE_BUST: templates/react.html:24 "-corp1" -> "-ledger1" (A11)
+
+BATCHES:
+  - [x] BATCH_1: "HISTORY_QUERY backend - app.py helpers + /history route wiring; tests/test_history_ledger.py"
+      EDITS:
+        1: app.py:2 -> add csv, io to the import line
+        2: app.py (above @app.get("/history") at :1876) -> HISTORY_SORT_KEYS, HISTORY_DEFAULT_DIR, parse_history_filters, history_row_keys, filter_sort_history_runs, history_filter_options, _history_completed_runs per DESIGN.HISTORY_PARAMS / ROW_KEYS / FILTER_RULES / SORT_RULES / FILTER_OPTIONS
+        3: app.py:1877-1912 history() -> DESIGN.ROUTE_CONTRACT (use _history_completed_runs; filter before slice; additive BOOT keys; analytics untouched)
+        4: tests/test_history_ledger.py NEW (test-writer) -> isolated fixture + TestClient per A15; helper unit tests + /history BOOT tests
+      SUBAGENTS: {test-writer: {WHEN: before implementation, TARGET: "HISTORY_PARAMS normalization table (bad tzo/dates/sort/dir, 200-char q, from>to swap); FILTER_RULES q haystack incl. ship + fit label, site/ship casefold equality incl. a legacy {character,ship} entry, tzo date boundary (run ended 23:30 UTC on day D with tzo=+120 matches from=to=D+1, not D); SORT_RULES every key both dirs, missing-last, tie-break; ROUTE_CONTRACT echo, run_total unchanged, run_filtered_total, run_pages from filtered, page clamp, analytics=1 unchanged with filter params, garbage params 200, q containing </script> never reflected raw; confirm RED"}, qa-tester: {WHEN: after, CMD: TEST_CMD}, code-reviewer: {WHEN: after, FOCUS: "helpers pure and never raise; one keys pass; analytics path untouched; no new SQL; additive BOOT only"}, security-reviewer: {WHEN: after, FOCUS: "reflected query params -> BOOT via tojson; no SQL built from params; per-user scoping unchanged (user_id() in the shared SELECT)"}}
+      ACCEPTANCE:
+        - test-writer RED confirmed, then GREEN
+        - /history with no new params -> same run ids in the same order on every page as before for distinct ended_at (tests/test_release_v4.py:39-81 passes unchanged)
+        - /history?site=<A> with 35 A runs + 2 B runs -> run_filtered_total 35, run_pages 2, run_total 37, every BOOT run is site A
+        - /history?tzo=abc&date_from=2026-13-40&sort=evil&dir=up -> 200, filters echo tzo 0, date_from "", sort "date", dir "desc" (garbage limited to the new HISTORY_PARAMS; days/run_page/session_page/analytics stay typed FastAPI params and keep their existing 422 behaviour -- not in scope for this test)
+        - /history?analytics=1&site=<A> -> runs identical to /history?analytics=1
+        - TEST_CMD: no failures beyond BASELINE
+
+  - [x] BATCH_2: "CSV_EXPORT backend - GET /api/history/runs.csv; tests/test_history_ledger.py"
+      EDITS:
+        1: app.py (right after the /history route) -> history_csv(rows) pure writer per DESIGN.CSV_ENDPOINT COLUMNS/VALUES/FORMULA_GUARD
+        2: app.py -> @app.get("/api/history/runs.csv") per DESIGN.CSV_ENDPOINT
+        3: tests/test_history_ledger.py (test-writer) -> CSV contract + isolation tests
+      SUBAGENTS: {test-writer: {WHEN: before implementation, TARGET: "exact header row; rows == full filtered+sorted set across pages (35 seeded -> 35 rows, not 30); FORMULA_GUARD on system/variant/fit_label starting with = + - @; numeric columns untouched; notes text, fit_eft text and character names absent; Content-Type, Content-Disposition filename pattern, Cache-Control no-store, private; 0 matches -> header only; unauthenticated -> 401; user B's CSV is header-only while user A has runs, on sqlite AND postgres; confirm RED"}, qa-tester: {WHEN: after, CMD: TEST_CMD, NOTE: "TEST_CMD_RULE applies"}, security-reviewer: {WHEN: after, FOCUS: "new authenticated GET read path: user scoping via the shared SELECT, 401 without session, no cross-user rows, constant header values (no header injection), FORMULA_GUARD complete, excluded fields never emitted, no unbounded work beyond the existing /history load, SameSite=lax top-level GET can only download the victim's own data to the victim (accounts.py:436)"}, code-reviewer: {WHEN: after}}
+      ACCEPTANCE:
+        - test-writer RED confirmed, then GREEN
+        - GET /api/history/runs.csv?site=<A>&sort=isk_hr&dir=desc -> header + 35 rows ordered by isk_per_hour desc
+        - a run with system "=HYPERLINK(...)" exports as "'=HYPERLINK(...)"
+        - isolation test passes on both sqlite and postgres params (TEST_CMD_RULE)
+        - TEST_CMD: no failures beyond BASELINE
+
+  - [x] BATCH_3: "HISTORY_UI frontend - main.tsx HistoryPage, history_ledger.css, react.html tokens, app.js rebuild, Playwright tests, README"
+      EDITS:
+        1: static/react/main.tsx -> historyHref, CSV_HREF builder, SortTh, DEFAULT_DIR mirror (above HistoryPage :18)
+        2: static/react/main.tsx:18 HistoryPage -> DESIGN.FRONTEND (filter form, sortable th, Ship column, count, empty state, pager/day links via historyHref, Download CSV <a>; q state removed) honouring LEGACY_DOM_CONTRACT L1-L6
+        3: static/history_ledger.css NEW per DESIGN.CSS
+        4: templates/react.html -> add history_ledger.css link after :14; :24 cache-bust "-corp1" -> "-ledger1"
+        5: static/react/app.js -> rebuilt by npm run build:frontend (committed artifact)
+        6: tests/test_history_ledger_ui.py NEW (test-writer) -> Playwright via page/test_app fixtures; seed helper like tests/test_ship_ui.py:64-82
+        7: README.md History section (:23-27 / feature list :41) -> filters, sorting, CSV columns, dates = browser-local days, CSV timestamps UTC, CSV never includes notes or pasted EFT; note the CSV link is intentionally an <a>, not a <button> (prod_update_v3.js:10 hides export buttons on purpose, upstream commit 047c5ed) so it isn't "fixed" back later; also document R13 (Recent Escalations panel dates can look wrong while a sort or filter is active)
+        8: docs/screenshots/history.webp referenced by README:27 will show the OLD filter bar after this batch; regenerating it is OUT_OF_SCOPE (no screenshot tooling in this plan) -> leave a one-line TODO note in the README instead of a stale claim
+      SUBAGENTS: {test-writer: {WHEN: before implementation, TARGET: "click ISK/hr th -> URL sort=isk_hr&dir=desc and first row is the highest; click again -> dir=asc; Anomaly th first click -> dir=asc; site/ship select + Apply -> only matching rows and count 'N of M runs'; date range excludes an older run; 35 A + 2 B runs filtered to A -> 'Page 1 of 2', Next keeps site=A and run_page=2; Download CSV link visible after 1s (prod_update_v3 observers ran) and its href carries the filters; fetching that href returns matching rows; thead still shows 'Escalation' and 'Rare Spawn' and every #runRow has td count == th count (L2,L3); first td of a row is a localized date, not '—' (L1); q with an XSS payload leaves window.__xss undefined; Clear link resets filters; confirm RED"}, qa-tester: {WHEN: after, CMD: TEST_CMD}, code-reviewer: {WHEN: after, FOCUS: "LEGACY_DOM_CONTRACT L1-L6; one URL builder for pager/sort/filter/days/CSV; no client-side re-sorting; DEFAULT_DIR matches the server"}, ux-reviewer: {WHEN: after, MODE: "generic checklist (no ux-designer DESIGN_SPEC): labels for every control, aria-sort, keyboard order, focus-visible on sort links, wrap at <=700px, empty state, count copy"}, browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT, TARGET: "History: sort each sortable column both ways; site, ship, date-range and text filters alone and combined; paging with filters; Clear; Download CSV opens a file whose rows match the filtered table across pages; Edit and Delete on a filtered page reload with filters kept; Escalation/Rare Spawn columns aligned; 7/30-day toggles keep filters"}}
+      ACCEPTANCE:
+        - test-writer RED confirmed, then GREEN
+        - npm run build:frontend succeeds; app.js in the diff; tests/test_ship_ui.py:213 cache-bust test passes with "-ledger1"
+        - tests/test_release_v4.py, tests/test_tracker_ui.py history tests, tests/test_ship_ui.py history tests pass unchanged
+        - ux-reviewer: no blockers; browser-qa: PASS
+        - TEST_CMD: no failures beyond BASELINE
+
+RISKS:
+  R1: legacy scripts (A6-A8) corrupt or hide the new UI -> LEGACY_DOM_CONTRACT L1-L6 + BATCH_3 tests pin each invariant; legacy files stay unedited
+  R2: browsers keep the old app.js because VERSION does not change -> CACHE_BUST suffix bump + new CSS file with its own ?v= token
+  R3: extra O(n) pass per /history load on very large accounts (A16) -> single keys pass shared by filter, sort and options; SQL-level paging is OUT_OF_SCOPE
+  R4: tzo is one offset for the whole range -> runs ended within the DST shift hour around a range boundary can land one day off when a range crosses a DST change; accepted, documented in README
+  R5: search moves from live typing to Enter/Apply (Q3) -> it now searches all history instead of one page; Enter submits
+  R6: CSV formula injection when opened in Excel/Sheets -> FORMULA_GUARD + test
+  R12: CSV is UTF-8 with no BOM -> Excel (not Sheets) may garble non-ASCII fit labels/ship names on open; accepted MINOR, note it in the README
+  R13: Recent Escalations panel (beta_features.js:67, UNEDITED legacy file) indexes BOOT.history.runs's escalation-tagged entries by position against its own fixed, unsorted row order; once a user sorts/filters, the two can diverge and the panel can show a date belonging to a different run. A same-file fix (making the DOM selector match nothing) was tried and rejected in round 2: q()'s default parameter makes every out-of-bounds lookup fall back to `document.querySelector('span')`, so "matching nothing" corrupts an unrelated element on the page instead, which is worse. No fix is possible without editing beta_features.js, which EXECUTION_NOTES forbids. ACCEPTED as a MAJOR risk, bounded to this one panel (not data loss, not security); document it in the README's History section (BATCH_3 EDITS step 7) as a known limitation when sort/filter is active
+  R7: reflected filter params -> tojson escaping (A10) + React text escaping + BATCH_1 test; nothing reaches SQL
+  R8: session expired while clicking Download CSV -> browser saves the 401 JSON as .csv; accepted MINOR (page itself would also be logged out)
+  R9: run_pages now counts filtered rows -> no legacy consumer reads it (A13); with no filters the value is identical
+  R10: ship names differ between legacy (name-only) and typed entries for the same hull -> name-based casefold matching merges them (A4)
+  R11: the Session History table and metric cards ignore the filters -> intended (cards say "All completed ..."); counts label states "N of M runs"
+
+ROLLBACK:
+  - before commit: git -C /home/zeno/projects/eve-ratting-tracker-fork switch main && git branch -D feat/history-ledger-ux (or git restore the touched files)
+  - after merge: git revert <feature commit>; no DB, schema or data change -> nothing to undo in data; the revert restores the "-corp1" token, so browsers fetch the old bundle again
+  - stop the disposable test postgres: docker stop eve-tracker-test-pg
+
+OUT_OF_SCOPE:
+  - ship tracking, fit storage, corp sharing, auth/session code, DB schema, indexes, migrations
+  - SQL-level WHERE/ORDER BY/LIMIT paging for /history (all runs are already loaded at app.py:1881 today)
+  - sorting/filtering the Session History table, ESS table, Recent Escalations list
+  - remembering filters across visits (URL only)
+  - notes, pilot names, EFT text in CSV; XLSX/JSON export; CSV of sessions or ESS
+  - editing static/site_results.js, static/beta_features.js, static/prod_update_v3.js, static/release_v4.js
+  - the pre-existing O(sessions x runs) loop at app.py:1893 and the literal "\n" text in templates/react.html:13
+  - VERSION bump, tag, release, deploy to the VPS
+
+POST_PLAN:
+  - all batches [x] -> stage changes (exclude this plan-spec unless asked); STOP; user decides commit/push/PR
+  - deploy is not part of this plan; if the user deploys later -> deploy-verifier + browser-qa own-account smoke on the live History page
+  - docker stop eve-tracker-test-pg
+# CRITIQUE-LOG
+# R1 HAS_CRITICAL: none (round 1 verdict was CLEAN, no CRITICAL findings)
+# R1 MAJOR M1 <Recent Escalations panel (beta_features.js:67) indexes BOOT.history.runs by position; breaks once sort/filter reorders it> -> fixed: added LEGACY_DOM_CONTRACT L7 (render as non-div element so the legacy selector matches nothing) + copied CSS + new BATCH_3 test
+# ACCEPTED_RISKS m2(postgres dict_row keys) -> fixed: ROUTE_CONTRACT keys now explicitly keyed by r["id"]
+# ACCEPTED_RISKS m1(enrich() crash risk in CSV) -> fixed: CSV_ENDPOINT total_isk computed directly, no enrich() call
+# ACCEPTED_RISKS m3(DB_PROCESS_LOCK held during CSV write) -> fixed: CSV_ENDPOINT now fetches inside db(), filters/writes outside
+# ACCEPTED_RISKS m4(FAST_CMD references a BATCH_3 file in BATCH_1/2) -> fixed: FAST_CMD trimmed to test_history_ledger.py only
+# ACCEPTED_RISKS m5(garbage-param acceptance over-scoped to typed params) -> fixed: BATCH_1 acceptance line scoped to HISTORY_PARAMS only
+# ACCEPTED_RISKS m9(L4 wording implied rows never re-render at all) -> fixed: reworded to the real invariant (stable cell output, no client state)
+# ACCEPTED_RISKS m10(FILTER_RULES used attribute access on a dict) -> fixed: f["q"] etc
+# ACCEPTED_RISKS m6(no BOM in CSV; Excel may garble non-ASCII) -> accepted, recorded as R12, README note
+# ACCEPTED_RISKS m7(docs/screenshots/history.webp goes stale) -> accepted, BATCH_3 EDITS step 8 adds a README TODO instead of claiming the screenshot is current
+# ACCEPTED_RISKS m8(prod_update_v3.js hides export buttons on purpose) -> fixed: README/comment note added in BATCH_3 EDITS step 7 so it isn't "fixed" back upstream
+# R1 edits applied above the marker 2026-12-20; re-critique as a round-2 regression pass on the changed sections before hashing CLEAN
+# R2 HAS_CRITICAL C1 <L7's "render as non-div" fix for M1 didn't neutralize beta_features.js:67 -- q()'s default param makes every out-of-bounds escRows[i] lookup fall back to document.querySelector('span'), so it corrupts an unrelated element on EVERY /history load with an escalation run, not just after a reorder> -> fixed: reverted L7 entirely (no legacy file edit can fix this without touching beta_features.js, which stays UNEDITED); M1's original symptom is recorded as R13, an accepted MAJOR risk bounded to the Recent Escalations panel, documented in the README (BATCH_3 EDITS step 7)
+# R2 also fixed M2' <CSV's escalation_value_isk skipped the money() wrapper used everywhere else this exact ternary appears (app.py:1090-91,1115,1474,1890,1893,1904)> -> wrapped with money(r["escalation_sale_value"])
+# R2 M1' <L7 promised a CSS copy that DESIGN.CSS never listed> is moot now that L7 was reverted; no CSS change needed for this element
+# R3 CLEAN HASH=d343c188db12b70f712ad651d1371afbf6ff4cb1104f52b52303e025fc6e7708

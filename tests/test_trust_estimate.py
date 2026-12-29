@@ -561,8 +561,10 @@ def test_dashboard_boot_perf_total_equals_sum_of_history_total_with_ess(isolated
 
 
 def test_total_panel_has_no_double_count_of_assigned_ess(isolated, monkeypatch):
-    """Panel (next_update_v2.js) = sum(History session total) + every ESS event in the window.
-    That must equal perf.total_isk + the unassigned ESS amount: assigned ESS is in perf once, never twice."""
+    """The old heatmap panel's formula = sum(History session total) + every ESS event in the window.
+    That must equal perf.total_isk + the unassigned ESS amount: assigned ESS is in perf once, never twice.
+    The panel itself is now the Total ISK strip (dashboard_beta.js), but the underlying invariant this
+    test checks - perf.total_isk never double-counts assigned ESS - is unchanged."""
     app = isolated
     c = login(app, monkeypatch)
     sid = seed_money_session(app, 1, hours_ago=3, loot=2 * MIN, escalation=30 * MIN, rare=5 * MIN)

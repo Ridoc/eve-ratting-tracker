@@ -1,0 +1,602 @@
+# plan-spec-dashboard-isk-chart-redesign-followup-1.yaml
+plan: dashboard-isk-chart-redesign-followup-1
+parent: dashboard-isk-chart-redesign
+CRITIQUE_REQUIRED: true
+REPO: /home/zeno/projects/eve-ratting-tracker-fork   # planned against 945959a (= origin/main)
+GOAL: >-
+  Progression data is no longer hidden under Pilots: it lives on Statistics, and Recommended Site sits on
+  the Dashboard above the chart. History keeps one table and gains the escalation drop rate. The backend
+  delivers one income record per site, which Recommended Site uses now and the chart plan uses next.
+  Purpose behind it (Q8): a pilot sees the own performance per ship and site, and against the corp, within
+  3 clicks and without a hidden tab. So Corp compare is also an open section of Statistics (Q9).
+
+EXECUTION_ORDER:
+  first: this spec, although its name says followup; then plan-spec-dashboard-isk-chart-redesign.yaml
+  why: >-
+    depends_on cannot name a batch of another spec. The chart needs BATCH_3 of this spec, so running this
+    spec completely first makes the dependency one-way. The chart spec repeats the gate
+
+CONFIRM_AT_PRESENTATION: []   # nothing open; the three former entries were answered on 2026-12-28 (INTERVIEW Q7, Q9, Q10)
+TELL_AT_PRESENTATION:   # no questions, main says them when it shows the plan
+  - "\"beides\" (Q9) was read as: Corp compare stays a tab of History and is also an open section of Statistics"
+  - "one way stays longer than 3 clicks: the Tracker estimate for a site that is neither remembered nor a favourite, 4 clicks (REACHABILITY.exception)"
+  - "the order of the batches (Q5) was told to the user and not objected to, but never typed by the user"
+
+EXECUTION_NOTES:
+  - main session executes every batch itself, in checklist order; there is no build subagent
+  - one local branch feat/dashboard-isk-chart for both specs (SETUP). Never push, rebuild or deploy (DF1)
+  - no per-batch commits; commit only when the user asks
+  - do not deploy between BATCH_1 and BATCH_4, Recommended Site is on no page in between
+  - >-
+    CACHE_BUST: every batch that edits main.tsx rebuilds static/react/app.js and bumps the app.js token in
+    templates/react.html from -trust34 to -trust35, -trust36, ... (pattern in tests/test_ship_ui.py:201-211);
+    app.css edits bump app-4 to app-5, app-6, ... in the same file
+  - >-
+    SNAPSHOT for ROLLBACK, before BATCH_1 (n=0) and after each batch passes its gates, from ROOT:
+    idx="$(git rev-parse --git-path isk-chart.index)"; rm -f "$idx";
+    GIT_INDEX_FILE="$idx" git read-tree HEAD;
+    GIT_INDEX_FILE="$idx" git add -A -- . ':(exclude)plan-spec-*.yaml';
+    sha=$(git commit-tree "$(GIT_INDEX_FILE="$idx" git write-tree)" -p HEAD -m "isk-chart f1 after-BATCH_n");
+    git update-ref refs/isk-chart/f1-after-BATCH_n "$sha"; rm -f "$idx"
+  - TESTS names existing tests a batch may change; only where the batch changes that route, text or element, never weakened to pass
+  - new UI text uses no long dashes; an empty value keeps the existing dash glyph
+
+PREREQ_AGENTS:
+  product-owner: NOT_NEEDED (scope and answers come from the user)
+  ux-designer: NOT_NEEDED (existing panels are moved; new parts are specified in DESIGN)
+
+INTAKE:
+  entry_points:
+    - "app.py: /statistics (2292-2300), /progression (2114-2118), /pilots/progression (2120-2128), /history (2203-2242), session_performance (1215-1277), home (1392-1399)"
+    - "static/react/main.tsx: SectionTabs 12, Shell 13, DashboardPage 28, HistoryPage 57, SessionEditModal 60, RecommendationPanel 68, ProgressionPage 69, CorpPage 92-98, FitSiteSection 100, StatisticsPage 101, App 102"
+  out_contracts:
+    - "GET /statistics boot keeps its keys and gains luck_stats, site_performance, ship_performance, ship_site_performance, ship_coverage"
+    - "GET /pilots/progression and GET /progression (with any query) answer 404 when signed in, no redirect"
+    - "GET /history boot keeps every key including sessions and gains run_sessions, summary.escalations, summary.escalation_rate"
+    - "session_performance keeps every key and row key and gains points, recommend_points, outside_sites (DESIGN.POINTS)"
+    - "session endpoints, /api/dashboard, /api/corp and accounts.py are unchanged"
+    - "GET /history/corp keeps its boot, tab, switch, headings and texts; opening /statistics makes one /api/corp?days= request when corp_feature_enabled is true and none when it is false (today only a click on Compare with corp makes one)"
+  acceptance_oracles:
+    - each batch's acceptance line plus TEST_CMD under TEST_PASS_RULE
+    - "cross-cutting, both specs: DESIGN.REACHABILITY. No statistic is lost, more than 3 clicks from the Dashboard, or only behind a sub-menu, hidden tab or collapsed part, with the one exception named there (a click count, 4 on the Tracker); checked in BATCH_1 and BATCH_5 and in the chart spec"
+    - browser-qa on BROWSER_QA_BOOT for BATCH_1, 2, 4, 5
+  dependencies:
+    - no new packages, no schema change
+    - disposable postgres:16 test container and the Playwright chromium used by tests/conftest.py
+  rollback: see ROLLBACK; no stored data changes shape
+
+INTERVIEW:
+  source: run by the main session with the user; answers relayed to the planner. Q5 is the only one without user wording
+  questions:
+    - id: Q0
+      topic: scope
+      q: Which page changes come with the chart redesign? (the user's request message)
+      a: >-
+        "bei history entfernen die session history, ist redundant und behalte nur Session & Site History";
+        "statistiken der Proigression tab unter pilot sollen grösstenteils zu statistiken!"; RECOMMENDED SITE
+        on the Dashboard under the four cards and above the chart; "generally all progression shguld not be
+        hidden, move them to statistics or wherever it fits!"
+    - id: Q1
+      topic: outcome
+      subtopic: History tables
+      q: The Session History section holds the only way to correct a finished session. How is that kept?
+      a: >-
+        "histzory hat derzeit 2 tabellen, die zweite ist doch redundant, oder?" Resolved by main: remove the
+        section; the session number on each Session & Site History row opens the session dialog with totals,
+        Edit and Delete; the sessions data stays in the response
+    - id: Q2
+      topic: product_decision
+      subtopic: History cards
+      q: Which of the four History cards goes?
+      a: >-
+        "Nur Total Sessions (Recommended)". The escalation drop rate becomes the fourth card after Total Bonuses
+    - id: Q3
+      topic: product_decision
+      subtopic: Progression tab
+      q: May the whole Progression tab go, with its data on Statistics and Recommended Site on the Dashboard?
+      a: >-
+        "die daten von progession in den statistik tab - nicht eine umleitung". On the old addresses /progression
+        and /pilots/progression: "pilotes soll bleiben, prgression wird gelöscht 404". So the data moves, the
+        tab goes, the old addresses answer 404 and Pilots stays in the menu
+      refs: [ux-trust-numbers#9, ux-trust-numbers#20]
+      recheck: adapted
+      applies_when: >-
+        from BATCH_1 on. Of #9 the six sidebar items and the section tabs of History and Settings stay; that the
+        History tab is the only place of Corp compare ends with Q9. Of #20 the routes /settings and /pilots stay,
+        only the redirect /progression?view=characters ends
+    - id: Q4
+      topic: product_decision
+      subtopic: Recommended Site
+      q: Recommended Site on the Dashboard, which data?
+      a: "\"Based on your last 12 completed sites (bounty, ESS, loot, salvage)\""
+    - id: Q5
+      topic: priority
+      q: In which order are the page moves and the chart built?
+      a: >-
+        Relayed by main, not typed by the user; main told the user and the user did not object. Page moves first
+        (Progression to Statistics, History cleanup, backend per-site points, Recommended Site), then the chart
+        parts in the order the user did choose: core chart, Total ISK strip, escalation switch, corp reference
+    - id: Q6
+      topic: scope
+      subtopic: repeated numbers
+      q: Remove the row below the chart (it repeats the cards above) and the four today cards of Progression (the Tracker shows the same values)?
+      a: "\"Beides entfernen (Recommended)\""
+    - id: Q7
+      topic: product_decision
+      subtopic: open sessions, sessions without a site
+      q: Recommended Site (last 12 sites) and History - do sites of a session that is still open count, and may sessions without any site disappear from History and so from Edit and Delete?
+      a: >-
+        "Nur beendete, Verschwinden ok (Recommended)". Main applied "only ended" to Recommended Site and asked
+        again whether History keeps listing and counting completed sites of an open session, because it is the
+        only place to edit them. Answer: "ok"
+    - id: Q8
+      topic: product_decision
+      subtopic: purpose of the app, reachability
+      q: What is the user looking for with this app? (the user's own message, relayed by main during critic round 2)
+      a: >-
+        "they are ratting with differetn ships, in different sites and want to understand their performance, also
+        they want to understand their performance vs the "should be" which is why we added corp comparison. they
+        need all relevant statistics from theiur sessions nor further than 2-3 clicks away and not hidden under
+        some sub-menu (like the progression under pilot)"
+      refs: [ux-trust-numbers#9]
+      recheck: adapted
+      applies_when: from BATCH_1 on. Corp compare as a tab of History (#9) is no longer its only place, see Q9
+    - id: Q9
+      topic: product_decision
+      subtopic: place of Corp compare
+      q: >-
+        Corp compare is 2 clicks away, but behind the second tab of History, the place you chose earlier. Keep it
+        there, or show it as a visible part of Statistics?
+      a: >-
+        "beides". Read by main as both places: the tab of History stays and Statistics gets an open section Corp
+        compare. This reading is told to the user at the presentation
+      refs: [ux-trust-numbers#9]
+      recheck: adapted
+      applies_when: from BATCH_1 on, while corp sharing is enabled on the server; the tab and its address /history/corp stay
+    - id: Q10
+      topic: product_decision
+      subtopic: sideways sliders
+      q: Does the earlier rule "no sideways sliders" still hold for the ship tables and the other tables that move or are added to Statistics?
+      a: "\"ja\""
+      refs: [stats-corp-wave-enhancements#8]
+      recheck: reconfirmed
+  open_questions: []
+
+PRIORITY:
+  source: >-
+    INTERVIEW Q5. That the page moves come first, and their order among themselves, is inferred (relayed by
+    main, not contradicted by the user). BATCH_3 comes before BATCH_4 because BATCH_4 needs it
+  ranked:
+    - BATCH_1 Progression to Statistics, with Corp compare as an open section (Q9)
+    - BATCH_2 History cleanup
+    - BATCH_3 backend per-site points
+    - BATCH_4 Recommended Site on the Dashboard
+    - BATCH_5 row below the chart
+
+DESIGN:
+  REACHABILITY:
+    rule: >-
+      Q8. Every statistic of the old Progression tab, History, Corp compare, Statistics, Tracker and Dashboard is
+      at most 3 clicks from the Dashboard (the start page) and has a way that is not behind a sub-menu, hidden tab
+      or collapsed part. A click is a link, button or chip; scrolling, hovering, keyboard focus and starting a run
+      are none. A labelled button that opens the breakdown of one row or card counts as a click, not as a hidden
+      part. The menu stays visible at 375px, so the counts are the same there; below 850px its inactive items show
+      only their icon (app.css:320, font-size 0), as today, and ux-reviewer judges that knowingly
+    history_pages: >-
+      rows for one site or one session count for the first page of History, its 30 newest sites (app.py:2206). Older
+      ones need more, one click for page 2 or 3, further back more page clicks or a filter
+    exception: >-
+      one, by click count, and it is no hidden part - the estimate and corp line on the Tracker for a site that is
+      neither remembered nor a favourite take 4 clicks (Tracker, Change Site, the card, Use). As a favourite the
+      site takes 2. You against corp per ship and site is also on Statistics with 1 click, on another basis, all
+      variants over 7 or 30 days instead of the own estimate for one variant over 90 days
+    table:   # statistic | page and way | clicks | ready after
+      - "Total ISK, Ratting ISK/h, Best Ratting ISK/h, sessions, sites | Dashboard cards | 0 | today"
+      - "total duration | Dashboard, Sessions card | 0 | BATCH_5"
+      - "Recommended Site | Dashboard | 0 | BATCH_4"
+      - "last 5 sessions with ISK/h and total | Dashboard, Recent Runs | 0 | today"
+      - "what Total ISK is made of | Dashboard, Breakdown on the card | 1 | today"
+      - "ISK/h per site, average and direction per site type, Total ISK per site | Dashboard chart | 0 | chart spec BATCH_2 and BATCH_3"
+      - "gap to average, all-sites trend, bounty and loot split, escalation counted | Dashboard, one visible chip each | 1 | chart spec BATCH_2 to BATCH_4"
+      - "you against corp per site type | Dashboard, visible chip Corp average | 1 | chart spec BATCH_5"
+      - "Site Performance, Escalations & Rare Spawns, Ship Performance, Ship × Site, Fit by Site, Recent Milestones | Statistics | 1 | BATCH_1"
+      - "you against corp per site, ship and fit | Statistics, Fit by Site, button Compare with corp | 2 | today"
+      - "any Dashboard or Statistics value for 7 days | the 7 days link of that page | 1 more | today, BATCH_1"
+      - "today's bounty, ESS, sites and tracked bounty ISK/h | Tracker | 1 | today"
+      - "site estimate and corp line, remembered site | Tracker, strip in the start form | 1 | today"
+      - "the same for a favourite site | Tracker, favourite chip | 2 | today"
+      - "the same for any other site | Tracker, Change Site, card, Use | 4, the exception | today"
+      - "typical pace, you against corp and reference time of the running site | Tracker while a run is active | 1 | today"
+      - "every site with filters and sorting, recorded runs, average duration, total bonuses | History | 1 | today"
+      - "ESS payments and recent escalations, the latest 8 each | History | 1 | today"
+      - "escalation drop rate, all time | History card | 1 | BATCH_2"
+      - "one session, totals | History, session number, first page | 2, its breakdown 3 | BATCH_2"
+      - "one site, bounty, escalation, rare drop, and the corp value when a ship is recorded | History, Breakdown in the row, first page | 2 | today"
+      - "corp totals, pilots, ships, ship × site, shared fits | Statistics, open section Corp compare | 1 | BATCH_1"
+      - "the same corp values, second way | History, tab Corp compare | 2 | today"
+    given_up_by_the_user: number of all sessions ever (Q2; the Dashboard shows the number of the period); sessions without a site (Q7)
+    not_statistics: Pilots (characters, skills, queue) and Settings
+  STATISTICS:
+    visible: >-
+      the page has no tabs and no collapsed parts today (main.tsx:101 renders only FitSiteSection) and gets none.
+      All seven sections (six when corp_feature_enabled is false) are open one below the other, so no jump list
+      is needed
+    corp: >-
+      exists today and stays: Fit by Site has the button Compare with corp (main.tsx:100), shown when
+      corp_feature_enabled is true. It adds rows per corp pilot and fit and "Corp · all pilots" per ship and site
+      next to the user's own rows. The moved sections show own data only, as they did on Progression
+    corp_compare: >-
+      Q9. Open section #corpCompare, only when corp_feature_enabled is true. The content of CorpPage
+      (main.tsx:92-98) becomes one component for both places, no copied logic. /history/corp renders it as today,
+      with Shell, tab, own 7/30 switch and the same headings and texts. Statistics renders it without Shell and
+      without the own switch, because the page switch sets the days. There the heading is "Corp compare", the
+      corporation name stands below it, the subtitle is "Bounty only, ISK/h per pilot. Includes your own shared
+      runs." and the inner headings are "Corp pilots", "Corp ships", "Corp ship × site" and "Corp shared fits",
+      because Ship Performance and Ship × Site already name the own tables. Loading, not verified, no player corp,
+      no activity and error with Retry show the same texts as the page, also open, never an empty place
+    corp_request: >-
+      one request /api/corp?days= per page load, made when the page opens and shared by #corpCompare and the
+      button Compare with corp (one promise per page load, like corpOnce in main.tsx:51, dropped after an error so
+      that Retry and the button ask again). The other sections do not wait for it. The button keeps its texts
+    order: [Site Performance, Escalations & Rare Spawns, Ship Performance, Ship × Site, Fit by Site, Corp compare, Recent Milestones]
+    period: >-
+      ONE 7/30 switch for the whole page, first element under the header, class progression-periods, links
+      /statistics?days=7 and ?days=30; the switches inside Site Performance and Fit by Site go
+    labels:
+      Site Performance: >-
+        mixes two bases (app.py:2012-2029), so each value says its own: "Avg ISK / site" and "Best run" include
+        loot, salvage and bonuses, without ESS; "Avg ISK / h" is bounty only
+      Ship Performance and Ship × Site: >-
+        every ISK column (Avg ISK/site, Avg ISK/h, Best site) is bounty only, per pilot (app.py:825-846); said
+        once in the section subtitle. The corp variants of these tables keep their columns
+      Recent Personal Best: bounty only
+    ids_kept: "#sitePerformanceV3, .luck-section, .ship-performance-section, .ship-site-section, .fit-site-section, .milestone-grid"
+    milestones: >-
+      keep reading recent from /api/dashboard as today (app.py:1328, open session included); labelled "last 12
+      recorded sites", since the period switch does not change them and Recommended Site counts differently
+    narrow: >-
+      this page must not have sideways sliders (Q10). The two ship tables and the four corp tables lose the global
+      min-width of 930px (app.css:17) at every width, as Fit by Site does (app.css:515), and under 700px they use
+      its stacked cards (app.css:516-528), which need data-label on the cells. The table components are shared
+      with /history/corp, so the CSS is scoped to .page-statistics and /history/corp keeps its look
+  OLD_URLS:
+    both: >-
+      routes /progression and /pilots/progression are deleted, FastAPI answers 404 JSON when signed in, whatever
+      the query; signed out keeps the login page (accounts.py:215-228). This also ends the old redirect
+      /progression?view=characters to /pilots; no app code links to it, only tests do
+    why: the user chose 404 (Q3)
+  PILOTS: stays in the sidebar with the Characters page; no section tabs any more; navId entry progression removed
+  HISTORY:
+    column: >-
+      first column "Session" with button.session-link "#12", aria-label "Open session 12". A run whose
+      session is still open shows "#12" as plain text with title "Session still open"; a run without a
+      session shows the dash. The Date column moves to second place. The old rule L1 "Date stays the first
+      column" (plan-spec-history-ledger-ux.yaml:146) only protected legacy scripts that ux-trust-numbers#23 to
+      #25 removed, so it is obsolete
+    data: >-
+      run_sessions = {session id: the same row dict as in sessions} for the session ids of the shown run page.
+      Built from the list the route already computes for all sessions, no extra query. Needed because the
+      session of a shown run is often not in the 20-row sessions slice
+    dialog: >-
+      SessionEditModal gains, above its fields, system(s), sites, duration and the Total Breakdown
+      (sessionParts of total_with_ess) with the pending badge, and a Delete button calling delSession with
+      its confirm. Ids #sLoot #sSalvage #sessionSaveBtn #sessionError stay
+    keyboard: >-
+      built into SessionEditModal the way EndSessionModal does it (main.tsx:18-19), not into the shared Modal.
+      On open the focus goes to #sLoot, never to the Breakdown trigger, because its focus opens the popover.
+      Escape closes an open breakdown popover first and the dialog only when none is open; the dialog listens in
+      the capture phase so it still sees the popover. On close the focus returns to the session button
+    run_edit_hint: "RunEditModal #hLootHint: \"Session-end loot is edited under Edit session.\" becomes \"Session-end loot is edited in the session: once the session has ended, click its number in the table.\""
+    paging: session_page leaves the links; the server still accepts the parameter
+    card: >-
+      fourth card "Escalation drop rate", value with one decimal and %, small "n of m sites", all time.
+      summary.escalations = completed runs with a non-empty escalation_name, summary.escalation_rate =
+      escalations / run_total * 100, 0 without runs. Same rule as progression_luck_stats (app.py:2041-2049)
+  POINTS:   # one helper inside session_performance; the only place that defines per-site income
+    points: >-
+      one dict per complete run of each session session_performance counts, ordered by session end, run end,
+      run id: run_id, session_id, ended_at, session_ended_at, anomaly, variant, seconds, bounty, ess, loot,
+      salvage, rare, escalation, income, total, income_isk_hr, total_isk_hr, pending, provisional,
+      apportioned {ess, loot, salvage}
+    formulas:
+      - loot and salvage = value typed on the run + share of the session-end value; ess = share of the session's ESS
+      - escalation = escalation_sale_value only for Sold and Ran Myself (app.py:1234); rare = rare_spawn_value, never inside loot here
+      - income = bounty + ess + loot + salvage + rare; total = income + escalation
+      - rates = value / seconds * 3600, null when seconds is 0
+      - pending = esi_synced_at of this run is empty
+    provisional: >-
+      true when the run is pending, or when another complete run of its session is pending and the session has
+      something to share (ESS, session-end loot or session-end salvage above 0). The shares follow the bounties,
+      so they move when the missing bounty arrives. Then the whole point is provisional, not only its share,
+      because a site shown without its share would look too poor and jump later. With nothing to share, a
+      confirmed run stays confirmed
+    share: >-
+      bounty of the run / bounty of the session (as app.py:1261); when the session has no bounty, seconds of the
+      run / seconds of the session; when that is 0 too, equal parts. So nothing is lost and the sum rule holds
+    apportioned: a flag is true only if the session has more than one complete run and the shared amount is above 0
+    sum_rule: sum of total over points = perf.total_isk within 1 ISK, for 7 and 30 days
+    outside_sites: >-
+      {unassigned_ess, siteless_sessions, siteless_isk} for the same period: ESS events without a session, and
+      ended sessions without a complete run (count and loot + salvage + ESS). Neither is in total_isk today;
+      the old panel counted both. Used by the strip of the chart spec
+    recommend_points: >-
+      same dicts, the last 12 complete runs of ENDED sessions by run end, newest first, without a period limit
+      (A4). Computed from the rows the function already loads
+    unchanged: site_breakdown keeps ESS 0 for a session without bounty (tests/test_ship_tracking.py:1502)
+  RECOMMENDED_SITE:
+    place: between section.metric-grid and .performance-panel
+    data: >-
+      BOOT.perf.recommend_points. Sites without a rate are skipped for the score, as today. Provisional sites are
+      skipped too; that is new, the old panel counted pending runs
+    score: unchanged formula, with income_isk_hr instead of the bounty rate
+    text:
+      - "subtitle exactly: Based on your last 12 completed sites (bounty, ESS, loot, salvage)"
+      - "\"Avg site bounty rate\" becomes \"Avg income per hour\""
+      - "why line: \"Why: best mix of recent pace, consistency and number of runs. Rare drops count as loot, escalations are not counted. Sites count once their session has ended.\""
+      - "only when some of the 12 are provisional, added to the why line: \"2 sites are left out until all ESI data of their session is in.\" and for one \"1 site is left out until all ESI data of its session is in.\""
+    empty: no panel at all, as today; also when every one of the 12 is provisional
+
+SETUP:   # main session, before BATCH_1; nothing touches production
+  - >-
+    git fetch origin && git switch -c feat/dashboard-isk-chart origin/main. Stop and report if origin/main is
+    no longer 945959a or tracked files are modified (4 older untracked plan-specs plus these two are expected)
+  - >-
+    docker run -d --rm --name eve-tracker-test-pg3 -e POSTGRES_USER=tracker_test
+    -e POSTGRES_PASSWORD=test_only_password -e POSTGRES_DB=tracker_test -p 127.0.0.1:55433:5432 postgres:16
+    (disposable; reuse a running one on that port; NEVER point tests at production)
+  - BASELINE - TEST_CMD once before any edit, record totals and failing ids, judge by TEST_PASS_RULE, else stop and report
+
+TEST_CMD: &TEST_CMD >-
+  cd /home/zeno/projects/eve-ratting-tracker-fork && npm run build:frontend &&
+  { ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55433/tracker_test
+  .venv/bin/python -m pytest tests -q --ignore=tests/test_accounts.py;
+  ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55433/tracker_test
+  .venv/bin/python -m pytest tests/test_accounts.py -q; }
+TEST_RUNNER_NOTE: Playwright does not start inside subagents here. Main runs TEST_CMD and gives qa-tester the output to judge
+TEST_PASS_RULE: >-
+  both pytest invocations run as written, nothing deselected. PASS iff the build succeeds and every failing id
+  is the KNOWN_FAILURES test at its FAILPOINT, or is in FLAKY_SEEN and passes 3 of 3 alone. Every other failure
+  is a FAIL. Neither list is ever a batch oracle
+KNOWN_FAILURES:
+  - test: tests/test_prod_v3.py::test_global_navigation_shell_clock_and_sync
+    FAILPOINT: "tests/test_prod_v3.py:21, 'flow-start' == 'flex-start'"
+FLAKY_SEEN:
+  - tests/test_corp_ui.py::test_fit_toggle_visibility_and_persistence
+  - tests/test_corp_ui.py::test_corp_sharing_toggle_defaults_off_and_persists
+  - tests/test_tracker_ui.py::test_history_escalation_editing_persists_and_pending_clears_value
+  - tests/test_stats_wave_ui.py::test_ref_time_corp_lines_when_corp_ok
+  - tests/test_trust_ui.py::test_start_form_requests_corp_at_most_once_per_page_load
+  - tests/test_stats_wave_ui.py::test_ref_time_corp_request_counts
+
+BROWSER_QA_BOOT:   # never real SSO; 127.0.0.1:8000 is taken on this host
+  - new empty workdir in the session scratchpad with copies of app.py, accounts.py, static, templates; env as tests/conftest.py:47-73 with a free port
+  - start .venv/bin/python app.py there, wait for GET /health 200, seed user 1, session token, csrf and character 90000001 as tests/conftest.py
+  - >-
+    seed data: 5 ended sessions over the last 20 days with Angel Haven, Angel Hub and one more type; one
+    session with session-end loot, one with ESS, one Sold escalation, one rare drop, one pending run, one
+    session without runs, one unassigned ESS event, one open session with a completed run
+  - >-
+    site estimate: at least 3 confirmed runs (esi_synced_at set, bounty above 0, inside 90 days) of one site and
+    one variant that the Tracker offers, with a recorded ship, else the strip reads "Needs confirmed runs of this
+    variant" (app.py:786-812, tracker.js:181-201). For example Angel Haven with its first variant "Gas Haven ·
+    Chemical Factory", users.last_site = Angel Haven, and one other site starred
+  - >-
+    corp: answers to /api/corp are stubbed in the browser, status ok, with pilots, ships, fits and a ship_sites
+    row for that ship and site. Without the stub the seeded last_esi_sync of 2026-09-05 (conftest) makes
+    corp_viewer_corp raise CorpUnverified (app.py:865-867), so only the text "not verified" would be seen
+  - reference time last, with one run started by hand or seeded as active, because it replaces the start form (tracker.js:431)
+  - never click Sync ESI; stop only the server process it started
+
+ASSUMPTIONS:
+  A1: VERIFIED app.py:2120-2128 and 2292-2300 both routes load all runs and names once and pass them on, so /statistics can compute the five moved keys without a new kind of query
+  A2: VERIFIED main.tsx:15 and tracker.js:71-74 show the same four today values on the Tracker that the Progression cards show
+  A3: VERIFIED app.py:2203-2242 the History route already builds the row of every ended session before slicing, so run_sessions costs no query
+  A4: >-
+    USER DECISION (Q7): "last 12 completed sites" means sites of ended sessions. app.py:1955-1974 matches ESS and
+    stores session-end loot only when a session ends, so sites of an open session would look poorer than they
+    are. They count after End session, like every other Dashboard number
+  A5: CHOSEN rare drops count inside loot for the recommendation, as in the chart (dashboard-isk-chart-redesign#3), so one lucky drop can move it
+  A6: VERIFIED accounts.py:215-228 a signed-out GET of any path gets the login page, so the anonymous lists in tests keep passing for the removed URLs
+  A7: VERIFIED grep - .dashboard-foot-grid and .compact-stat are used only in main.tsx:28, app.css and tests/test_trust_ui.py:261,324
+  A8: UNVERIFIED full test totals on 945959a; SETUP BASELINE settles it before any edit
+  A9: UNVERIFIED whether production has ended sessions without sites. If so they are no longer visible on History (R2); a read-only count belongs to the deploy step (DF1)
+  A10: "VERIFIED CorpPage needs only BOOT.days and /api/corp (main.tsx:92-98), and the /statistics boot already has days and corp_feature_enabled (app.py:2299), so Corp compare on Statistics needs no backend change"
+  A11: "UNVERIFIED how long /api/corp takes in production; it asks EVE servers (app.py:1006-1046). The section shows its loading text and nothing else waits for it"
+
+RISKS:
+  R1: "bookmarks to /progression, /progression?view=characters and /pilots/progression show a bare 404 JSON. Accepted by the user (Q3)"
+  R2: "sessions without any site disappear from History, with their loot, ESS and Delete button. Accepted by the user (Q7); the API and the data stay (DF3)"
+  R3: "tests that only pass because an element is gone. Each moved assertion is moved to its new page, not deleted"
+  R4: "per-site ESS and session-end loot are estimates by bounty share. Flags travel with the data and the chart marks them"
+  R5: "points add about 560 bytes per site to the Dashboard page, so 300 sites are about 165 KB before compression, own data only. Accepted; if it hurts, the zero fields can be left out later"
+  R6: "a wrong user filter in the new code would leak other accounts' income. BATCH_3 reuses the three already filtered row lists, adds one filtered ESS query, and has a two-user test"
+  R7: "menu depth does not change: the same six menu items, one click each; Pilots remains, for Characters only. No statistic has a tab as its only way any more"
+  R8: "Statistics becomes a long page, Compare with corp sits in its fifth and Corp compare in its sixth section. Accepted: scrolling hides nothing"
+  R9: "every opening of Statistics now makes one /api/corp request, which asks EVE servers and refreshes the corporation of the own characters, as opening /history/corp does today. Affiliations are kept 60 seconds on the server (app.py:508-522). If it fails, only the corp section and the button show it"
+  R10: "Corp compare exists twice. The user wants both (Q9); one component keeps texts and numbers the same"
+
+batches:
+  BATCH_1:
+    title: Progression data and Corp compare on Statistics, Progression tab removed
+    files: [app.py, static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html, tools/css_fingerprint.py, README.md, tests/test_routes_nav.py, tests/test_ship_ui.py, tests/test_release_v4.py, tests/test_ship_tracking.py, tests/test_tracker_api.py, tests/test_accounts.py, tests/test_corp_ui.py, tests/test_stats_wave_ui.py, tests/test_prod_v3.py]
+    edits:
+      - app.py - five boot keys on /statistics; delete the /progression and /pilots/progression routes; the comment at 1419 no longer names /progression
+      - main.tsx - StatisticsPage per DESIGN.STATISTICS; delete ProgressionPage, its tabs, nav entry and App route; keep RecommendationPanel for BATCH_4
+      - "main.tsx - Corp compare per DESIGN.STATISTICS.corp_compare and corp_request: one content component for /history/corp and Statistics, one shared request"
+      - app.css - shared switch, .page-progression rules that the moved panels need go to .page-statistics, ship and corp tables per DESIGN.STATISTICS.narrow
+      - css_fingerprint.py:13 - drop /pilots/progression
+      - README lines 49, 50, 64, 69, 70 - Statistics instead of Progression; SP and queue are named under Pilots; lines 50 and 77 name Corp compare under History and on Statistics
+    TESTS: >-
+      test_routes_nav.py 35-46, 61-76, 104, 187-216, 235-241 (404 without Location for /progression, /progression?days=7,
+      /progression?view=characters and /pilots/progression; /pilots without section tabs; #char links opened
+      on /pilots; the milestones and panels checked on /statistics); test_prod_v3.py:36 opens /pilots;
+      test_ship_ui.py:136-163, test_release_v4.py:82-115 -> /statistics?days=7; test_tracker_api.py:220-236 ->
+      /pilots with page characters; test_ship_tracking.py:1385-1397 -> the statistics boot has all moved keys;
+      test_corp_ui.py:276 list, all its other tests of /history/corp stay unchanged; test_stats_wave_ui.py:93,729
+      the shared switch; test_stats_wave_ui.py:141-159 (retry) - the section makes the first request, so the stub
+      fails the first two, the test waits for the error text in #corpCompare before it clicks the button, and
+      expects three requests; test_accounts.py:108,164 (below)
+    ISOLATION_TEST: >-
+      the walk at test_accounts.py:108 only checks that private text is absent, and the two Progression URLs in it
+      now answer 404, so it would prove nothing for the moved data. Assert the 404 there, and assert on user B's
+      /statistics boot that site_performance, ship_performance, ship_site_performance and fit_site_performance are
+      empty and luck_stats.sites is 0, while user A sees rows in them (give the seeded run a ship and a synced
+      date before the test takes its table snapshot "before")
+    NEW_TESTS: >-
+      statistics shows the seven sections in order with exactly one switch and it drives all period sections,
+      Corp compare included; with rows in every table, the stubbed corp ones too, no sideways scrolling and no
+      slider at 375, 768, 1024, 1440; test_routes_nav.py - from / one click on Statistics in the menu makes all
+      seven section headings visible, and the page has no nav.section-tabs and no details element; Compare with
+      corp is visible there. #corpCompare - with a stubbed ok answer totals, pilots, ships, ship × site and
+      shared fits are visible without a further click, and opening the page plus Compare with corp makes one
+      request; unverified, no_player_corp, no activity and an error with Retry show their texts; a pilot or fit
+      name with markup is shown as text; with the flag off (HTML rewritten as in test_stats_wave_ui.py:183) six
+      sections, no #corpCompare and no request
+    acceptance: >-
+      the REACHABILITY rows marked BATCH_1 hold, counted from the Dashboard; /statistics shows Site Performance, Escalations & Rare Spawns, Ship Performance, Ship × Site, Fit by Site
+      and Recent Milestones with the values Progression showed for the same data and period, one 7/30 switch,
+      the labels of DESIGN.STATISTICS.labels, and Recent Milestones labelled "last 12 recorded sites"
+      (DESIGN.STATISTICS.milestones); with corp sharing enabled it also shows Corp compare open, with the values
+      /history/corp shows for the same period, and that page and its tab work as before; user B sees none of
+      user A's rows there; signed in, /progression (any query) and /pilots/progression answer 404 without a
+      redirect; Pilots is still in the menu, shows Characters and has no section tabs; no table on Statistics
+      has a sideways slider and nothing scrolls sideways at 375px
+    depends_on: []
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after, FOCUS: "user_id filter behind the five new boot keys; the corp section uses only what /api/corp already sends and shows names as text"}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: "VERIFY against DESIGN.STATISTICS and DESIGN.REACHABILITY, the icon-only menu below 850px included"}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT with its corp stub and confirmed runs, TASKS: "start at /, reach every REACHABILITY row marked BATCH_1 or with Statistics as page, count the clicks, at 1440 and 375px; open the Corp compare tab under History too"}
+  BATCH_2:
+    title: History with one table, session dialog from the row, escalation drop rate
+    files: [app.py, static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html, README.md, tests/test_tracker_ui.py, tests/test_trust_ui.py, tests/test_release_v4.py, tests/test_history_ledger.py, tests/test_history_ledger_ui.py]
+    edits:
+      - app.py history - run_sessions, summary.escalations, summary.escalation_rate
+      - "main.tsx HistoryPage - remove section #sessions, its pager and the Total Sessions card; Session column, dialog and card per DESIGN.HISTORY"
+      - "app.css - take #sessions and .session-history-panel out of the shared rules at 508-509 (the rest of both rules stays), style .session-link"
+      - "main.tsx RunEditModal - hint per DESIGN.HISTORY.run_edit_hint"
+      - README lines 25 and 45 - one History table; a session is corrected by clicking its number
+    TESTS: >-
+      test_history_ledger_ui.py:275-285 finds the Date column by its header instead of the first cell, and
+      asserts that the first cell is the Session cell;
+      test_tracker_ui.py:310-327,356-372 and test_trust_ui.py:149-163,359-372 open the session through
+      .session-link instead of tr#sessionRow; test_trust_ui.py:374-383 (session with ESS only) checks the
+      sessions data instead of a row; test_release_v4.py:67 loses the sessions pager line. Tests that read
+      history.sessions stay unchanged (test_run_loot.py:209,223, test_trust_estimate.py:449-573)
+    NEW_TESTS: >-
+      summary rate and run_sessions in test_history_ledger.py (0 runs, open session absent, own user only, a
+      session outside the first 20 is present); UI - dialog totals, edit, delete, last card text, focus on #sLoot
+      with no popover open, Escape with an open popover closes only the popover, a second Escape closes the
+      dialog and returns the focus
+    acceptance: >-
+      History shows one table and the cards Total Recorded Runs, Avg Site Duration, Total Bonuses, Escalation
+      drop rate ("n of m sites"); clicking #12 on any row, on any run page, opens session 12 with totals, and
+      loot, salvage, note and Delete work from there; a run of an open session has no button; the response
+      still contains sessions
+    depends_on: []
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: VERIFY against DESIGN.HISTORY}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT}
+  BATCH_3:
+    title: one income record per site from the backend
+    files: [app.py, NEW:tests/test_site_points.py]
+    edits:
+      - session_performance per DESIGN.POINTS; no existing key, order or value changes; no page uses the new keys yet
+    acceptance: >-
+      with run loot, session loot, ESS, rare, Sold, Pending-status escalation, a pending run, a session without
+      bounty, a session without runs and an unassigned ESS event, the sum of total equals perf.total_isk within
+      1 ISK for 7 and 30 days, shares and flags match DESIGN.POINTS, a confirmed run next to a pending one is
+      provisional when the session has loot, salvage or ESS to share and confirmed when it has none, outside_sites
+      holds exactly the two left-out amounts, recommend_points holds the 12 newest sites of ended sessions, also
+      older than the period and never one of an open session, and no value of a second user appears; every
+      existing session_performance test passes unchanged
+    depends_on: []
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "DESIGN.POINTS in tests/test_site_points.py, SQLite and Postgres as the isolated fixture in tests/test_ship_tracking.py:26"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after, FOCUS: "user_id filter on every query, no other account's rows in points"}
+      code-reviewer: {WHEN: after}
+  BATCH_4:
+    title: Recommended Site on the Dashboard
+    files: [static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html, README.md, tests/test_routes_nav.py]
+    edits:
+      - DashboardPage renders RecommendationPanel per DESIGN.RECOMMENDED_SITE, built from BOOT.perf.recommend_points
+      - README Dashboard text names it with its basis
+    NEW_TESTS: >-
+      position between the cards and the chart; exact subtitle; a site type with less bounty but more loot wins;
+      a large escalation does not change the winner; switching 7/30 days does not change the panel; no panel without
+      data; a pending site with a very high rate does not win and is not in "Runs tracked", and the why line says
+      it is left out; a completed site of an open session changes nothing until the session is ended
+    acceptance: >-
+      the Dashboard shows Recommended Site below the four cards and above the chart with the subtitle "Based on
+      your last 12 completed sites (bounty, ESS, loot, salvage)", computed from exactly that income of ended
+      sessions, the same for 7 and 30 days, provisional sites left out and named; an account without ended
+      sessions shows no panel
+    depends_on: [BATCH_1, BATCH_3]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: VERIFY against DESIGN.RECOMMENDED_SITE}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT}
+  BATCH_5:
+    title: remove the row below the chart
+    files: [static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html, tests/test_trust_ui.py, tests/test_routes_nav.py]
+    edits:
+      - remove .dashboard-foot-grid with its .compact-stat items; the Sessions card small text becomes "11 completed sites · 6h 24m"
+      - app.css - remove only the parts for these two classes (99, 104-106, 131, 312, 320); the shared rules for .metric-grid and .metric-card span in 99, 131 and 320 stay
+    TESTS: test_trust_ui.py:261,324 use the Total ISK card at the top instead of .compact-stat
+    NEW_TESTS: >-
+      test_routes_nav.py reachability walk - starts at /, clicks only visible links and buttons, one case per
+      REACHABILITY row that is not marked chart spec, asserts the heading or value is visible after at most the
+      listed clicks, the exception with its 4. Seeds and the corp stub as in BROWSER_QA_BOOT, at least 3 confirmed
+      runs of one offered variant with a ship included; the row of the running site has its own case with a
+      seeded active run (runs.status active)
+    acceptance: >-
+      the Dashboard has no row below the chart, sessions, sites and Total ISK appear once each in the cards, and
+      the total duration is in the small text of the Sessions card; every REACHABILITY row that is not marked
+      chart spec holds with its listed clicks, none above 3 except the one named exception with 4, and no
+      statistic has a tab as its only way
+    depends_on: [BATCH_2, BATCH_4]   # BATCH_2 because its History rows of the table are checked here
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      ux-reviewer: {WHEN: after, MODE: "VERIFY against DESIGN.REACHABILITY, the icon-only menu below 850px included"}
+      browser-qa: {WHEN: after, BOOT: BROWSER_QA_BOOT with its corp stub and confirmed runs, TASKS: "walk every REACHABILITY row that is not marked chart spec from /, count the clicks, at 1440 and 375px"}
+
+ROLLBACK:
+  - no migration and no stored data changes, so code alone is rolled back
+  - "one batch back: git restore --source=refs/isk-chart/f1-after-BATCH_<n-1> --worktree -- . and delete files the batch created; plan-specs are not part of the snapshots"
+  - "everything: leave the branch, origin/main is untouched"
+
+OUT_OF_SCOPE:
+  - "DF1: tech-debt: push, production rebuild and deploy of this plan's work (user must ask per turn)"
+  - "DF2: wont: redirects from /progression and /pilots/progression to Statistics (user: move the data, no redirect)"
+  - "DF3: product-debt: a list or link for sessions without any site (only visible in the removed table)"
+
+checklist:
+  - '- [x] BATCH_1: Progression data and Corp compare on Statistics, Progression tab removed, old URLs 404'
+  - '- [x] BATCH_2: History with one table, session dialog from the row, escalation drop rate card'
+  - '- [x] BATCH_3: backend income record per site (TDD, security review)'
+  - '- [x] BATCH_4: Recommended Site on the Dashboard above the chart'
+  - '- [x] BATCH_5: remove the row below the chart, total duration into the Sessions card, reachability walk'
+
+# CRITIQUE-LOG
+# R1 HAS_CRITICAL C1 new first History column breaks test_history_ledger_ui.py:275-285 -> test added to BATCH_2 TESTS (Date found by header, first cell is Session), old rule L1 marked obsolete; C2 plan rested on unanswered questions -> user answers in INTERVIEW Q3, Q6, Q7, order in Q5 marked as relayed, veto and hedging text removed, log records #7 to #13
+# FIXED R1 M1 labels name the basis per section (Site Performance with loot, ship tables bounty only per pilot)
+# FIXED R1 m1 focus and Escape live in SessionEditModal; m2 payload size; m3 provisional sites skipped, with BATCH_4 test; m4 README and #hLootHint in BATCH_2; m5 ISOLATION_TEST in BATCH_1
+# FIXED R1 chart M3 needs the flag provisional, added to DESIGN.POINTS and BATCH_3 acceptance here
+# R2 HAS_CRITICAL C1 the user is not told that "only ended" does not reach the History table -> CONFIRM_AT_PRESENTATION.history_open_sessions added, block comment says open confirmations, Q7 points to it
+# FIXED R2 m1 wording for left-out sites, one and several; m2 Milestones "last 12 recorded sites"; m3 #hLootHint names the ended session; m4 Q3 refs ux-trust-numbers#20
+# FIXED R2 new user rule (Q8) DESIGN.REACHABILITY with table, checked in BATCH_1 and BATCH_5; corp_compare_place asked, not decided; R7, R8
+# R3 HAS_CRITICAL C1 the Tracker row of REACHABILITY was false (another site takes 4 clicks, no reference time before a run) -> four rows (remembered site 1, favourite 2, any other site 4 as the one stated exception, running site 1), rows of History limited to the first page, oracle, BATCH_5 and the chart spec aligned
+# FIXED R3 user answers on the three open confirmations in Q7, Q9, Q10; SCOPE CHANGE from Q9, Corp compare is also an open section of Statistics (DESIGN.STATISTICS.corp_compare, corp_request, BATCH_1, R9, R10, A10, A11)
+# FIXED R3 M1 BROWSER_QA_BOOT names the corp stub and at least 3 confirmed runs; M2 by Q9, refs ux-trust-numbers#9 on Q8, Q3 limited; m1 milestones label in BATCH_1 acceptance; m2 icon-only menu below 850px named; m3 shared CSS rules stay
+# NOTE R3 own finds: the retry test at test_stats_wave_ui.py:141 counts requests and is adapted; tables need the min-width of 930px removed at every width, not only under 700px
+# ACCEPTED_RISKS R4 M1 the 4-click Tracker exception holds only for the preselected variant; 5 for the other variant, one more if the picker is filtered to another faction. Say so at presentation.
+# ACCEPTED_RISKS R4 m1 BATCH_1: network failure and every non-ok answer except 404 count as "error" in both corp places (section and button).
+# ACCEPTED_RISKS R4 m2 BATCH_1: keep the /api/corp result in StatisticsPage state and pass it to both places so they update together.
+# ACCEPTED_RISKS R4 m3 Q9 ("beides") replaces the older planner default Q5_CORP_COMPARE_LOAD (load on demand) of stats-corp-wave-enhancements; log it when executing.
+# ACCEPTED_RISKS R4 m4 wave splits sit in a closed details in the finish dialog (existing behaviour, not in REACHABILITY); accept or add open later.
+# R4 CLEAN HASH=7d28397b96052fcfd9be40609cb43b2b1e23961cf2010bb610a56d12e2fc7d8e

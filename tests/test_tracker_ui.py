@@ -317,18 +317,23 @@ def test_history_session_edit_and_run_delete(page):
     page.click("#finishSession")
 
     page.goto(base_url(page) + "/history")
-    session_row = page.locator("tr[id^='sessionRow']").first
-    session_row.locator("button:has-text('Edit')").click()
+    run_row = page.locator("tr[id^='runRow']").first
+    run_row.locator(".session-link").click()
     expect(page.locator("#sLoot")).to_have_value("10,000,000")
     page.fill("#sSalvage", "25000000")
     page.click("#sessionSaveBtn")
     page.wait_for_load_state("networkidle")
-    expect(page.locator("tr[id^='sessionRow']").first).to_contain_text("25.00m")
+
+    run_row = page.locator("tr[id^='runRow']").first
+    run_row.locator(".session-link").click()
+    expect(page.locator("#sSalvage")).to_have_value("25,000,000")
+    page.keyboard.press("Escape")
+    expect(page.locator("#sLoot")).to_have_count(0)
 
     page.on("dialog", lambda dialog: dialog.accept())
     run_row = page.locator("tr[id^='runRow']").first
     expect(run_row).to_be_visible()
-    run_row.locator("button:has-text('Delete')").click()
+    run_row.locator("button.danger:has-text('Delete')").click()
     expect(run_row).to_have_count(0)
 
 
@@ -360,7 +365,7 @@ def test_history_session_edit_shows_server_error_and_keeps_dialog(page):
     page.click("#endSessionBtn")
     page.click("#finishSession")
     page.goto(base_url(page) + "/history")
-    page.locator("tr[id^='sessionRow']").first.locator("button:has-text('Edit')").click()
+    page.locator("tr[id^='runRow']").first.locator(".session-link").click()
     page.route("**/api/session/*", lambda route: route.fulfill(
         status=400, content_type="application/json", body='{"ok": false, "error": "Loot and salvage values must be numbers."}') if route.request.method == "POST" else route.continue_())
     page.fill("#sSalvage", "5000000")
@@ -387,29 +392,70 @@ def test_character_can_be_designated_main(page):
     assert role_box["height"] < card_box["height"] * 0.7
 
 
-def test_dashboard_performance_and_total_isk_heatmap(page):
+def test_dashboard_performance_and_total_isk_strip(page):
     base = base_url(page)
     page.goto(base + "/?days=7")
     expect(page.locator("h1")).to_contain_text("Performance Dashboard")
     expect(page.locator("#sessionChart")).to_be_visible()
     expect(page.locator(".metric-card")).to_have_count(4)
     expect(page.locator("body")).to_contain_text("Ratting ISK/h")
-    expect(page.locator("body")).to_contain_text("Bounty + ESS only")
-    expect(page.locator("body")).to_contain_text("Total ISK/h")
+    expect(page.locator("body")).to_contain_text("Sites")
+    expect(page.locator("body")).to_contain_text("Ratting ISK/h per site")
 
     panel = page.locator("#totalIskPanel")
     expect(panel).to_be_visible()
-    expect(panel.locator("h2")).to_have_text("Total ISK")
-    expect(panel.locator("#totalIskCanvas")).to_be_visible()
-    expect(panel.locator("#totalIskTooltip")).to_have_count(1)
-    expect(panel.locator(".total-isk-summary span")).to_have_text("7-day total")
-    expect(panel).not_to_contain_text("Brazil (UTC-3)")
-    subtitle = panel.locator(".panel-head .muted").inner_text()
-    assert "day boundaries" in subtitle
-    assert "UTC" in subtitle
+    expect(panel.locator("h2")).to_have_text("Total ISK per site")
+    expect(panel.locator("#totalIskStrip")).to_be_visible()
+    expect(panel.locator("#totalIskValue")).to_contain_text("ISK")
 
     page.goto(base + "/?days=30")
     panel = page.locator("#totalIskPanel")
     expect(panel).to_be_visible()
-    expect(panel.locator(".total-isk-summary span")).to_have_text("30-day total")
-    expect(panel.locator("#totalIskCanvas")).to_be_visible()
+    expect(panel.locator("#totalIskStrip")).to_be_visible()
+    expect(panel.locator("#totalIskValue")).to_contain_text("ISK")
+
+
+def test_history_escalation_drop_rate_card_shows_percent_and_fraction(page):
+    start_site(page)
+    complete_site(page)
+    save_completed_site(page)
+    page.goto(base_url(page) + "/history")
+    cards = page.locator(".history-metrics .metric-card")
+    last = cards.last
+    expect(last.locator("span")).to_have_text("Escalation drop rate")
+    expect(last.locator("b")).to_have_text(re.compile(r"^\d+\.\d%$"))
+    expect(last.locator("small")).to_have_text(re.compile(r"^\d+ of \d+ sites$"))
+
+
+def test_session_dialog_focuses_sloot_on_open_not_the_breakdown_trigger(page):
+    start_site(page)
+    complete_site(page)
+    save_completed_site(page)
+    page.click("#endSessionBtn")
+    page.click("#finishSession")
+    page.goto(base_url(page) + "/history")
+    page.locator("tr[id^='runRow']").first.locator(".session-link").click()
+    expect(page.locator("#sLoot")).to_be_focused()
+    expect(page.locator(".modal button.breakdown-trigger")).to_have_attribute("aria-expanded", "false")
+
+
+def test_session_dialog_escape_closes_breakdown_popover_before_the_dialog(page):
+    start_site(page)
+    complete_site(page)
+    save_completed_site(page)
+    page.click("#endSessionBtn")
+    page.click("#finishSession")
+    page.goto(base_url(page) + "/history")
+    trigger_btn = page.locator("tr[id^='runRow']").first.locator(".session-link")
+    trigger_btn.click()
+    breakdown = page.locator(".modal button.breakdown-trigger")
+    breakdown.click()
+    expect(breakdown).to_have_attribute("aria-expanded", "true")
+
+    page.keyboard.press("Escape")
+    expect(breakdown).to_have_attribute("aria-expanded", "false")
+    expect(page.locator("#sLoot")).to_have_count(1)  # dialog is still open
+
+    page.keyboard.press("Escape")
+    expect(page.locator("#sLoot")).to_have_count(0)  # second Escape closes the dialog
+    expect(trigger_btn).to_be_focused()  # and focus returns to the session button

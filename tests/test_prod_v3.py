@@ -33,7 +33,7 @@ def test_global_navigation_shell_clock_and_sync(page):
 
 
 def test_character_details_opens_training_queue_only(page):
-    page.goto(base_url(page) + "/progression?view=characters")
+    page.goto(base_url(page) + "/pilots")
     btn = page.locator(".character-card-xl").first.locator("text=View Details")
     expect(btn).to_be_visible()
     btn.click()

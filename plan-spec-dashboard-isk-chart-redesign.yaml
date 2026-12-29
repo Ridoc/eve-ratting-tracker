@@ -1,0 +1,466 @@
+# plan-spec-dashboard-isk-chart-redesign.yaml
+plan: dashboard-isk-chart-redesign
+CRITIQUE_REQUIRED: true
+REPO: /home/zeno/projects/eve-ratting-tracker-fork   # planned against 945959a (= origin/main) plus followup-1
+GOAL: >-
+  The Dashboard chart shows one dot per site with a smooth income line and a straight average per site type,
+  simple by default. Everything else (all-sites trend, gap stems, split income, escalation, corp average) is
+  one chip away. A Total ISK strip below, one bar per site, replaces the old Total ISK panel.
+
+EXECUTION_ORDER:
+  second: plan-spec-dashboard-isk-chart-redesign-followup-1.yaml runs completely first, although it is named followup
+  gate: >-
+    before BATCH_1, python3 -I ~/.claude/hooks/plan_lint.py plan-spec-dashboard-isk-chart-redesign-followup-1.yaml
+    /home/zeno/projects/eve-ratting-tracker-fork --done must show no unticked= line. Otherwise stop and report
+  needs: followup-1 BATCH_3 gives perf.points and perf.outside_sites (its DESIGN.POINTS is the contract). depends_on cannot name another spec, so the gate stands in for it
+  line_numbers: main.tsx, app.css and test line numbers below are from 945959a and shift after followup-1; search by name
+
+EXECUTION_NOTES:
+  - main session executes every batch itself, in checklist order; there is no build subagent
+  - same local branch feat/dashboard-isk-chart as followup-1. Never push, rebuild or deploy (DF4)
+  - no per-batch commits; commit only when the user asks
+  - >-
+    CACHE_BUST: main.tsx edits rebuild static/react/app.js and bump its token in templates/react.html to the
+    next free -trustNN; app.css edits bump app-N there. dashboard_beta.js edits bump beta-4 to beta-5, ... and
+    chart_math.js gets ?v=math-1, math-2, ..., both in the loadScript calls in main.tsx, so these edits also
+    rebuild app.js. eve_shell.js edits bump prod-next-update-5 to -6 in templates/react.html
+  - SNAPSHOT as in followup-1, with refs/isk-chart/c-after-BATCH_n; n=0 is taken before BATCH_1
+  - TESTS names existing tests a batch may change; only where the batch replaces that element or text, never weakened to pass
+  - "NEW: marks a file that does not exist at planning time; in later batches it was created by an earlier batch or by followup-1"
+  - after BATCH_3 a plain plan_lint run reports static/next_update_v2.js as missing, because the batch deletes it. Expected; the --done check is not affected
+  - new UI text uses no long dashes
+
+PREREQ_AGENTS:
+  product-owner: NOT_NEEDED (scope and priority come from the user)
+  ux-designer: NOT_NEEDED (the user approved the visualisation; DESIGN writes it down, ux-reviewer verifies against it)
+
+INTAKE:
+  entry_points:
+    - "static/react/main.tsx: dayRows 26-27, DashboardPage 28, loadScript 14"
+    - static/dashboard_beta.js, the canvas chart that is reworked in place
+    - "static/next_update_v2.js patchDashboard (18-22), loaded by static/eve_shell.js:6"
+    - "app.py home 1392-1399, ship_site_performance 2074-2080, /api/corp 1006-1046"
+  out_contracts:
+    - "GET / boot keeps its keys and gains anomalies (BATCH_2), own_ship_sites and corp_feature_enabled (BATCH_5)"
+    - "/api/corp, /history and every other endpoint are unchanged; the Dashboard no longer calls /history and calls /api/corp only when the corp chip is switched on, by a click or by show=corp in the address"
+    - "ids kept: #sessionChart, #sessionTooltip, #sessionSiteLegend, #totalIskPanel, #totalIskValue. Gone: #totalIskCanvas, #totalIskTooltip, window.SESSION_CHART_DATA, window.SESSION_AVG"
+    - the four metric cards and their numbers are unchanged
+  acceptance_oracles:
+    - each batch's acceptance line plus TEST_CMD under TEST_PASS_RULE
+    - node --test tests/chart_math.test.mjs, also run by pytest
+    - DESIGN.COMPREHENSION as tasks for browser-qa and ux-reviewer
+    - "cross-cutting, both specs: DESIGN.REACHABILITY, no statistic more than 3 clicks from the Dashboard or only behind a sub-menu, hidden tab or collapsed part, with the one exception named in followup-1 (a click count, 4 on the Tracker); checked in BATCH_2 and, for the whole table, in BATCH_5"
+  dependencies:
+    - no new packages, no schema change
+    - node 22 or newer for the maths tests; CI already installs 22 (.github/workflows/test.yml:41-43)
+    - disposable postgres:16 test container and the Playwright chromium used by tests/conftest.py
+  rollback: see ROLLBACK; no stored data changes
+
+INTERVIEW:
+  source: run by the main session with the user; resolved answers relayed to the planner
+  questions:
+    - id: A1
+      topic: product_decision
+      subtopic: corp reference
+      q: The app has no corp average per site variant (README and tests rule it out); corp values are per pilot and bounty only. How do we show them?
+      a: >-
+        Flat line per type (recommended option). Follows the site filter; default off; plus a like-for-like
+        row "you per pilot, bounty only" against corp. /api/corp unchanged
+      refs: ux-trust-numbers#22
+      recheck: adapted
+      applies_when: the Dashboard chart from BATCH_5 on; the other corp lines stay as they are
+    - id: A2
+      topic: product_decision
+      subtopic: ISK/h basis
+      q: What feeds the ISK/h dots and the line by default?
+      a: >-
+        Bounty + ESS + Loot + Salvage, rare drops inside loot, escalation not counted. Session values are
+        split by bounty share and marked "*"; own metric name; the Ratting ISK/h card stays as it is
+    - id: A3
+      topic: scope
+      subtopic: Total ISK
+      q: The Dashboard already has a Total ISK bar panel below the chart. What happens to it?
+      a: The strip replaces the panel; unmatched ESS is a separate note
+    - id: A4
+      topic: scope
+      subtopic: older deferred items
+      q: Do ux-trust-numbers#DF10, ux-trust-numbers#DF7 and ux-trust-numbers-followup-1#DF2 stay deferred, and do the seven defaults hold?
+      a: >-
+        Yes, all as proposed. Defaults: rare drops in the loot segment and listed in the tooltip; amber segment
+        "Escalation" (Sold and Ran Myself); pending runs as hollow dashed dots outside the trends; dots on the
+        day their session ended; not calendar-spaced; new branch from origin/main
+    - id: A5
+      topic: outcome
+      subtopic: look and default view
+      q: How should the chart look and what shows by default?
+      a: >-
+        Day-grouped calendar layout with a grey pause block rejected ("vorallem der leere Raum in grau fr die
+        pause ist grauenhaft!"). Use the previous visualisation with the criticism fixed. The overall trend is
+        hidden when only one site type is selected. "generell soll der graph mit toggles und filter schon viele
+        information zeigen, per default aber simple sein mit ISK/h und average der Sites". Averages straight
+        with slope only, ISK/h smooth with a curve
+    - id: A7
+      topic: product_decision
+      subtopic: line at a pause
+      q: Should the smooth ISK/h line break at a pause of 3 or more days or stay continuous? With 11 sites in 30 days it would fall apart into single dots.
+      a: "\"Durchgehend, Pause nur markiert (Recommended)\""
+    - id: A6
+      topic: priority
+      q: Which priority order, most important first?
+      a: Core chart, Total ISK strip, escalation switch, corp reference
+  open_questions: []
+
+PRIORITY:
+  source: INTERVIEW A6; BATCH_1 is the tested maths the core chart needs
+  ranked:
+    - BATCH_1 chart maths (enabler of BATCH_2)
+    - BATCH_2 core chart
+    - BATCH_3 Total ISK strip
+    - BATCH_4 escalation switch
+    - BATCH_5 corp reference
+
+DESIGN:
+  PANEL_TEXT:
+    h2: Rat income ISK/h per site
+    subtitle: "Bounty + ESS + loot + salvage of each site. Rare drops count as loot. Escalations are not counted."
+    subtitle_switch_on: "last sentence becomes: Sold and Ran Myself escalations are counted. (BATCH_4)"
+    y_axis: "\"Rat income ISK/h\"; with the escalation switch on \"Rat income + escalation ISK/h\""
+    caption: "One dot = one site. The line joins the sites in order, also across a pause. It is not a time curve. Hollow dots wait for ESI and are not joined."
+    replaces: the h2 "Ratting ISK per Hour" and its two-metric subtitle; the 7/30 links stay
+    load_error: >-
+      if chart_math.js or dashboard_beta.js does not load, the panel shows "The chart could not be loaded. Reload
+      the page." (role alert) instead of an empty box; the four cards and Recommended Site are not affected
+  LAYOUT:
+    x: >-
+      one slot per visible site, also for a site without a rate. Distance to the slot before, in steps - same
+      local day 1, new day 1.5 (half a step more), across a pause 2.5 (the new day plus exactly one step). A
+      pause also gets a small axis tick "5 days later". No grey block, no full-height divider, no calendar
+      spacing. Day = local date of session_ended_at. Positions are recomputed for the selected types. Date labels are thinned so they never overlap
+    pause: >-
+      3 or more calendar days between two sites that follow each other among ALL sites of the period (PAUSE_DAYS,
+      A2), of any type, provisional or without a rate. Found once from the full list, so a type filter never
+      invents a pause. Two visible sites get the 2.5 steps and one tick only if at least one real pause lies
+      between them; the number is the calendar days between these two sites, so "later" is always true
+    y: from 0 to the largest visible dot or corp line plus 10 percent. Lines are clipped to the plot, dots never are
+    dense: dots shrink from 6 to 3 px as steps get narrow; no site is dropped, no horizontal scrolling; hover picks the nearest site
+    render: >-
+      SVG drawn by dashboard_beta.js into containers React renders empty. SVG replaces the canvas because dots
+      must be focusable and testable. All names go in through textContent, never innerHTML
+  MARKS:
+    dot: g.site-dot with data-run-id, data-anomaly, data-provisional; shape and colour per type
+    confirmed: a dot that is not provisional (flag from followup-1 DESIGN.POINTS). Only confirmed dots feed the line, the averages, the gap stems and SITE_COUNT
+    provisional: >-
+      hollow, dashed outline, at its current value. That is a site waiting for ESI itself, or a site whose share
+      of ESS, session-end loot or session-end salvage still depends on such a site of the same session. The whole dot is left out, not only
+      the share, because without its share it would look too poor and jump later
+    no_rate: a site without a rate (0 seconds) keeps its slot, with its strip bar but without a dot; the line passes over it
+    SITE_COUNT: >-
+      the one count used by the type chips, the text row, the end-label tooltip, the few-sites rule and the
+      choice of the first three types (ties by all sites, then name) = confirmed dots of the type in the period.
+      Provisional ones are added in words only, "+1 waiting for ESI"
+    line: >-
+      solid, neutral #d5e3ee, monotone cubic through the visible confirmed dots, never above or below its
+      neighbours, ONE continuous line. The piece across a pause is thinner and fainter, never missing
+    type_average: >-
+      straight dotted least-squares line in the type colour over the full width; x is the dot position, not
+      time. SITE_COUNT under 4 gives a flat line at the mean with "(few sites)"
+    average_value: >-
+      mean of the visible confirmed dots of the type. Direction word: change of the trend over the visible range
+      under 5 percent of the mean is "steady", else "rising" or "falling"
+    end_labels: >-
+      right of the plot, e.g. "Haven avg 84M, rising". The number is the average, not the value at the right end
+      of a sloped line; the label only marks which line it is. Labels keep 14 px distance; if they do not all
+      fit, they are left out in a fixed order - corp labels first, then the all-sites trend, then the types with
+      the smallest SITE_COUNT. The text row still has every value. The faction prefix is dropped when unique
+    small_text: end labels, text row and chips use the neutral text colour with a small marker in type shape and colour, because the type colours are too weak for small text
+    colours: >-
+      Angel Haven circle #257de0, Angel Hub diamond #ee7fac. Every other type gets a fixed pair by its place in
+      ANOMALIES, 5 further shapes and 6 further colours, so 30 different pairs that never change with period or
+      filter. A type that is not in ANOMALIES (old data) gets a grey cross #8aa0b5; several such types look alike
+      and are told apart by name. Reserved: escalation #f2a600, corp #008a17
+  CHIPS:   # real buttons with aria-pressed, at least 32px high, wrapping
+    types: >-
+      one per site type in the period, "Angel Haven (12)" with its shape and SITE_COUNT; first three on at the
+      start; remembered in localStorage under a new key dash_site_types_<account id> (the old key may hold an
+      empty list, which would now mean an empty chart). If none of the remembered types is in the period, the
+      first three are on again, as today; the chart is empty only when the user switched every type off. They
+      filter dots, line, averages, corp and strip
+    options: "row labelled Show: All-sites trend (only while 2 or more types are on; its line goes with it), Gap to average, Split total ISK, Escalation, Corp average"
+    options_state: >-
+      all off when the Dashboard is opened from the menu, never stored. The 7 and 30 days links carry the options
+      that are on (?days=7&show=gap,escalation, fixed list of names, anything else ignored), so a comparison of
+      both periods keeps the same view and the escalation mode does not change unseen. Reloading such an address
+      keeps them too. The server ignores show
+  ALL_SITES_TREND: same rule as type_average over all visible confirmed dots, neutral colour, dashed
+  GAP_STEMS: thin vertical stem from each confirmed dot to the average line of its type
+  TOOLTIP:
+    open: hover (nearest site), keyboard focus, tap; Escape, blur or a tap outside closes; stays inside the panel
+    site: >-
+      type and variant, local date and time, duration, ISK/h, Bounty, ESS*, Loot* (rare drop listed separately),
+      Salvage*, Escalation with "not counted" or "counted", Total ISK. "* estimated share of the session value"
+      only when a flag is set. Provisional adds "Waiting for ESI, not in the averages" or, when only the shares
+      are open, "Another site of this session is waiting for ESI, so the shares of ESS, session-end loot and salvage are not final. Not in the averages"
+    average: "on the end label: \"Average of 12 sites, rising. The slope of the line shows the direction.\""
+    keyboard: one tab stop for the dots, arrows, Home and End move; aria-label carries type, date and ISK/h
+  TEXT:
+    row: "under the chart, per selected type: name, average, SITE_COUNT, direction, \"+1 waiting for ESI\"; for the all-sites trend when on. A type with only provisional sites says \"no average yet, 3 waiting for ESI\""
+    summary: "details element \"Chart as text\" with the row values, best site and Total ISK sums; it only repeats what dots, tooltips, text row and strip already show, so nothing is hidden in it"
+    empty: "no data: \"Complete a ratting session to see this chart.\"; no type selected: \"Select a site type above.\""
+    mobile: >-
+      at 375px no end labels, the text row carries the values; chips wrap; the panel header wraps so the 30 days
+      button no longer pushes the page about 50 px wide (known from ux-trust-numbers-followup-1#10); no sideways
+      scrolling
+  STRIP:   # BATCH_3, inside the same panel, id totalIskPanel
+    bars: one bar per visible site exactly under its dot, height = total (escalation included), own scale from 0 so no bar is cut, type colour; provisional bars dashed but counted in the sum, as in the Total ISK card
+    heading: >-
+      "Total ISK per site" and #totalIskValue. All types on: the sum, equal to the Total ISK card. Otherwise
+      "Selected sites: 400M of 473M"
+    split_chip: "stack from below: Bounty (incl. ESS) in the type colour, Loot (incl. salvage and rare drops) in its light shade, Escalation amber; small legend while on"
+    split_default: "off, because the user wants the default view simple. Bounty and loot are one click apart, and every tooltip lists them"
+    note: "only when not zero: \"Not included: 3.2M ESS without a session\" and \"1 session without sites (5M)\", from perf.outside_sites"
+    no_data: "#sessionChart and #totalIskPanel are always rendered and visible, without sites with the empty text and 0 ISK (tests/test_routes_nav.py:259-262 opens them on any account)"
+    link: hover or focus on a dot or bar highlights both and shows the same tooltip
+  ESCALATION:   # BATCH_4
+    switch: "one chip \"Escalation: not counted\" (default) and \"Escalation: counted in ISK/h\" when on"
+    on: dots, line, averages and scale use total_isk_hr; each site with an escalation value gets an amber ring at its value without escalation and an amber stem to its dot
+    off: nothing extra on the chart (A3); the tooltip names the value and the strip bar contains it
+  CORP:   # BATCH_5
+    source: >-
+      ship_sites of /api/corp for the page period, unchanged. No request when the Dashboard opens: the first
+      switch-on of the chip fetches it, a page opened with corp in show counts as that. The answers ok and
+      no_player_corp are kept until the page is left; after unverified or an error the next click asks again,
+      because a sync can change that
+    chip: >-
+      shown whenever corp_feature_enabled is true, off at first, "loading" while it waits. Not shown with the flag
+      off. It stands in the visible Show row, never in a menu, because the comparison with the corp is the user's
+      "should be" and must be one click away (REACHABILITY)
+    answers:
+      ok with rows: lines and the like-for-like row
+      ok without rows for the user's types: "\"No corp data for your site types in this period.\""
+      unverified: "\"Couldn't verify your corporation yet. Sync a character with EVE Online.\"; the chip goes off, the next click asks again"
+      no_player_corp: "\"You are not in a player corporation.\""
+      error: "\"Corp data could not be loaded. Try again.\"; the chip goes off, the next click asks again"
+    line: "flat, dash-dot, #008a17, per selected type: sum of avg_isk_hr * runs / sum of runs. Label \"Corp Haven ~61M, bounty only\""
+    like_for_like: >-
+      text row "Bounty only, per pilot: you ~58M, corp ~61M". You = the same formula over own_ship_sites =
+      ship_site_performance(days), which also counts only ESI-confirmed runs with a recorded ship
+    row_forms: >-
+      the site type is under "site" in corp rows (app.py:977) and under "anomaly" in own rows (app.py:2079). The
+      one average function in chart_math.js reads site, else anomaly; the server shapes stay as they are
+    explain: "title and tooltip: \"Corp average, per pilot, bounty only, all variants. Includes your own shared runs. Not the same basis as your dots.\""
+    missing: "type without corp rows: no line, text \"no corp data\""
+  REACHABILITY: >-
+    the user's rule in followup-1 (INTERVIEW Q8, table in its DESIGN.REACHABILITY) holds here too: every statistic
+    at most 3 clicks from the Dashboard, none only behind a sub-menu, hidden tab or collapsed part. The one
+    exception, a click count on the Tracker and outside this spec, is named there. For this spec -
+    ISK/h per site, average and direction per type and Total ISK per site with 0 clicks; gap, all-sites trend,
+    split, escalation and corp each with 1 click on a chip that is visible without opening anything. Default off
+    is not hidden, the chips always name what can be shown. The main menu is unchanged
+  COMPREHENSION:   # what a new user must be able to say after a look; each is an acceptance point
+    K1: what one dot is (caption) and that the line is not a time curve
+    K2: what is in the ISK/h number and that escalation is not (subtitle, y-axis)
+    K3: which line belongs to which type without colour (shape, direct label)
+    K4: whether Haven or Hub pays better and by how much (text row)
+    K5: that few sites or hollow dots make a number weak ("(few sites)", "waiting for ESI")
+    K6: why the strip and the ISK/h differ after an escalation (tooltip, amber)
+    K7: that the corp line is not comparable with the dots, and which row is
+    K8: that days lie between two sites (tick "5 days later", faint piece of line), without empty space
+
+SETUP:   # after the EXECUTION_ORDER gate; nothing touches production
+  - stay on feat/dashboard-isk-chart; stop and report if files outside followup-1's snapshot are modified
+  - test database container as in followup-1 SETUP, on 127.0.0.1:55433
+  - BASELINE = the last green TEST_CMD of followup-1; rerun it if anything changed since
+
+TEST_CMD: &TEST_CMD >-
+  cd /home/zeno/projects/eve-ratting-tracker-fork && npm run build:frontend &&
+  { ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55433/tracker_test
+  .venv/bin/python -m pytest tests -q --ignore=tests/test_accounts.py;
+  ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55433/tracker_test
+  .venv/bin/python -m pytest tests/test_accounts.py -q; }
+TEST_RUNNER_NOTE: Playwright does not start inside subagents here. Main runs TEST_CMD and gives qa-tester the output to judge
+TEST_PASS_RULE: >-
+  as in followup-1. Both pytest invocations as written, nothing deselected; PASS iff the build succeeds and every
+  failing id is tests/test_prod_v3.py::test_global_navigation_shell_clock_and_sync at line 21 ('flow-start' ==
+  'flex-start') or is in FLAKY_SEEN of followup-1 and passes 3 of 3 alone
+BROWSER_QA_BOOT: >-
+  as in followup-1, plus one pause of 5 days, 12 Haven, 5 Hub and 2 sites of a third type, 4 Angel Sanctum
+  sites 4 days apart with other types between them, and one session with session-end loot, one confirmed and
+  one pending run. Corp answers are stubbed in the browser with rows for Haven and Hub, and confirmed runs of both
+  have a ship recorded, else the like-for-like row has no numbers; never real SSO, never Sync ESI
+
+ASSUMPTIONS:
+  A1: VERIFIED package.json has no "type", so a .js file is CommonJS for node and a classic script in the browser; chart_math.js can serve both without a build step
+  A2: "a pause starts at 3 calendar days between two sites. The threshold was in the question the user answered (A7); one constant"
+  A3: CHOSEN ring and stem appear only while the escalation switch is on, because the default view must stay simple
+  A4: CHOSEN ESS is stacked with bounty in the split view; the user named only bounty, loot and escalation
+  A5: "VERIFIED app.py:973-979 corp ship_sites and app.py:2074-2080 ship_site_performance both use aggregate_pilot_entries per ship and site. Weighting by runs is approximate (runs are distinct run ids, the averages are over pilot entries) and runs without a recorded ship are missing, hence the \"~\""
+  A6: VERIFIED grep - next_update_v2.js is loaded only by eve_shell.js, and applyNextUpdateV2 is used only there
+  A7: VERIFIED main.tsx:28 DashboardPage renders the chart containers without children, so React never touches what the script draws there
+  A8: UNVERIFIED how many sites the busiest account has in 30 days. BATCH_2 checks 300 seeded sites
+  A9: UNVERIFIED how long /api/corp takes. It asks EVE servers and other pilots' data, so it runs only when the chip is used; the chart does not wait for it
+
+RISKS:
+  R1: "a very short run or a large escalation in counted mode gives an extreme rate and flattens the rest. Accepted: scale fits the data as decided; the switch is off by default"
+  R2: "a trend over few, clustered sites reaches far beyond its dots. Clipped to the plot, flat under 4 sites, count always in the text row"
+  R3: "with more than three site types the default hides some sites. The strip heading then says \"Selected sites: x of y\""
+  R4: "users compare the corp line with their dots. Default off, label, explanation and the like-for-like row (K7)"
+  R5: "two ISK/h numbers on one page (card Ratting ISK/h, chart Rat income ISK/h). Different names and both list their contents; README explains both"
+  R6: "removing the MutationObserver of next_update_v2.js could stop something else. BATCH_3 checks the EVE clock and every page for script errors"
+  R7: "tests tied to the canvas are replaced, not dropped; BATCH_2 and BATCH_3 list them"
+  R8: "an account whose runs never get ESI data has only hollow dots, no line and no averages. The text row says why; the strip still works"
+  R9: "one late run makes its whole session hollow for a while when the session has ESS, session-end loot or session-end salvage to share. Chosen over showing numbers that jump later"
+
+batches:
+  BATCH_1:
+    title: chart maths, tested first
+    files: [NEW:static/chart_math.js, NEW:tests/chart_math.test.mjs, NEW:tests/test_chart_math_node.py]
+    edits:
+      - "pure functions without DOM: pauses from all sites, layout, monotone path, trend, mean and direction, end-label spacing, y scale, strip segments, weighted corp average, type style, type filter and first selection, SITE_COUNT, reading and writing show"
+      - test_chart_math_node.py runs node --test on the .mjs file, so TEST_CMD and CI cover it; it fails, not skips, without node
+    acceptance: >-
+      node --test passes for: a curve that never leaves the range of its two neighbours; one connected line across
+      a real pause with that piece marked as pause; 4 sites of one type 4 days apart with other types between them,
+      filtered to that type, give one connected line and no pause; under a filter a real pause gives one tick with
+      the days between the two visible sites, also when two pauses lie between them; slot distances of
+      1, 1.5 and 2.5 steps for same day, new day and pause, also across a month and a daylight-saving change; a site
+      without a rate keeps its slot; a flat trend under 4 sites; labels 14 px apart or left out in the order corp,
+      all-sites trend, smallest SITE_COUNT; segments that add up to total; the same corp average from
+      rows with site and rows with anomaly, weighted by runs; 32 types with 32 different styles and the grey cross
+      for an unknown type; provisional and rate-less sites in no line, average or SITE_COUNT; remembered types that
+      are absent give the first three, an empty list gives none; unknown show names ignored; empty and one-site input
+    depends_on: []
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "DESIGN.LAYOUT, MARKS, CHIPS, STRIP segments, CORP line and row_forms"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after}
+  BATCH_2:
+    title: core chart with one dot per site
+    files: [app.py, static/dashboard_beta.js, NEW:static/chart_math.js, static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html, README.md, NEW:tests/test_site_chart_ui.py, tests/test_dashboard_chart_days.py, tests/test_tracker_ui.py, tests/test_trust_ui.py]
+    edits:
+      - app.py home - anomalies in the boot
+      - main.tsx - remove dayRows; hand over perf.points, load chart_math.js then dashboard_beta.js, new panel text and empty containers
+      - dashboard_beta.js - reworked per DESIGN PANEL_TEXT to TEXT with type chips, All-sites trend and Gap to average
+      - main.tsx - text of PANEL_TEXT.load_error when a script fails; the period links take show from the script
+      - app.css - chart, chip and tooltip rules; the canvas rules of the chart go; .performance-panel .panel-head wraps under 700px
+      - README - Rat income ISK/h next to the Ratting ISK/h definition, with the estimated shares
+    TESTS: >-
+      test_dashboard_chart_days.py first half becomes "sites of one day are separate dots next to each other",
+      its History badge half stays; test_tracker_ui.py:390-399 and test_trust_ui.py:757 new heading and text
+    acceptance: >-
+      by default the panel shows dots, the smooth line and one straight dotted average per selected type, nothing
+      else; dot count = selected sites with a rate; a 5-day pause shows as "5 days later" with one continuous line
+      whose piece there is fainter, and no grey area; with only Angel Sanctum on (4 sites 4 days apart, other types
+      between) the line is connected and there is no pause tick; type chips change dots, line, averages and text
+      row together and survive a reload; types that are not in the period fall back to the first three, and only
+      switching every type off gives "Select a site type above."; the All-sites trend chip exists only with 2 or
+      more types on; Gap to average stays on after a click on 7 days and is off when the Dashboard is opened
+      again; a pending site and a confirmed site whose session loot still depends on it are hollow and in no
+      average or count; chip and text row show the same number; every dot is reachable by keyboard and shows its
+      tooltip on hover, focus and tap; 300 sites work; at 375px the page including the panel header does not
+      scroll sideways; a site type named like markup is shown as text; with a blocked script the error text shows
+      and the cards stay; REACHABILITY holds for the values and chips of this batch; K1 to K5 and K8 hold
+    depends_on: [BATCH_1]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: VERIFY against DESIGN and COMPREHENSION}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT, TASKS: K1 to K5 and K8}
+  BATCH_3:
+    title: Total ISK strip replaces the old panel
+    files: [static/dashboard_beta.js, NEW:static/chart_math.js, static/react/main.tsx, static/react/app.js, static/app.css, static/next_update_v2.js, static/eve_shell.js, templates/react.html, README.md, NEW:tests/test_site_chart_ui.py, tests/test_tracker_ui.py, tests/test_trust_ui.py, tests/test_trust_estimate.py]
+    edits:
+      - strip, heading, Split total ISK chip and note per DESIGN.STRIP
+      - delete static/next_update_v2.js; eve_shell.js keeps only the EVE clock; remove the total-isk canvas rules
+    TESTS: >-
+      test_tracker_ui.py:400-415 strip instead of heatmap; test_trust_ui.py:397-430 strip sum = perf.total_isk and
+      the unassigned ESS appears only in the note; test_trust_ui.py:773-777 becomes "the Dashboard makes no
+      /history request"; test_trust_estimate.py:564 only its docstring, which names the deleted file;
+      test_routes_nav.py:259-262 passes unchanged
+    acceptance: >-
+      one bar per visible site under its dot; the strip is there with 0 ISK on an account without data; after the
+      test has switched every type on (only three are on at first) #totalIskValue equals the Total ISK card for 7
+      and 30 days, with a filter it says selected of total; Split is off at first; no bar is cut by a 1.5B escalation; Split stacks bounty,
+      loot and escalation to the same height; unmatched ESS and sessions without sites are only in the note;
+      next_update_v2.js is gone, the EVE clock runs and no page logs a script error
+    depends_on: [BATCH_2]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: VERIFY against DESIGN.STRIP}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT}
+  BATCH_4:
+    title: escalation switch
+    files: [static/dashboard_beta.js, NEW:static/chart_math.js, static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html, NEW:tests/test_site_chart_ui.py]
+    edits:
+      - switch, ring, stem, subtitle and y-axis text per DESIGN.ESCALATION
+    acceptance: >-
+      off when the Dashboard is opened, kept by a click on 7 or 30 days; on, a site with a sold escalation moves to its value with escalation,
+      an amber ring marks the value without it, and line, averages, text row, subtitle and y-axis follow; sites
+      without an escalation do not move; a Pending or Expired escalation changes nothing; the strip is the same
+      in both modes; K6 holds
+    depends_on: [BATCH_3]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: VERIFY against DESIGN.ESCALATION}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT, TASKS: K6}
+  BATCH_5:
+    title: corp reference per site type
+    files: [app.py, static/dashboard_beta.js, NEW:static/chart_math.js, static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html, README.md, NEW:tests/test_site_chart_ui.py, NEW:tests/test_site_points.py]
+    edits:
+      - app.py home - own_ship_sites and corp_feature_enabled in the boot; /api/corp and corp_stats untouched
+      - chip, lines, like-for-like row and explanation per DESIGN.CORP
+      - "test in test_site_chart_ui.py: after opening / every chip of the Show row is visible without a click, and one click on Corp average shows the comparison"
+    acceptance: >-
+      no chip and no /api/corp request with the flag off; with the flag on the chip is there, off, and opening the
+      Dashboard from the menu makes no /api/corp request; the first click makes one, switching off and on again
+      makes none; a page opened with show=corp makes exactly one, and none with the flag off; with data it draws one
+      flat green line per selected type, a type chip adds or removes its line, and the row compares you and corp on bounty only with both numbers present; unverified, no_player_corp, no matching
+      rows and an error each show their text from DESIGN.CORP.answers; after unverified or an error the next click
+      asks again, after no_player_corp it does not; own_ship_sites holds only the signed-in user's runs; the corp
+      response tests (tests/test_corp_sharing.py) pass unchanged; K7 holds. Last batch, so the whole REACHABILITY
+      table of followup-1 holds now, counted from the Dashboard, with the corp comparison one visible click away
+    depends_on: [BATCH_2, BATCH_4]   # BATCH_4 because the whole table is checked here
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after, FOCUS: "no new corp data leaves the server, own_ship_sites filtered by user, corp names rendered as text"}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: VERIFY against DESIGN.CORP}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT, TASKS: "K7; walk every row of the followup-1 REACHABILITY table from /, count the clicks, at 1440 and 375px"}
+
+ROLLBACK:
+  - no migration and no stored data changes, so code alone is rolled back
+  - "one batch back: git restore --source=refs/isk-chart/c-after-BATCH_<n-1> --worktree -- . and delete files the batch created; this also brings next_update_v2.js back"
+  - "whole chart: the same with refs/isk-chart/c-after-BATCH_0, which keeps the page moves of followup-1"
+
+OUT_OF_SCOPE:
+  - "DF1: tech-debt: React rewrite of the remaining legacy scripts (continues ux-trust-numbers#DF10)"
+  - "DF2: product-debt: corp reference per site variant (continues ux-trust-numbers#DF7)"
+  - "DF3: product-debt: open session as an in-progress chart point (continues ux-trust-numbers-followup-1#DF2)"
+  - "DF4: tech-debt: push, production rebuild and deploy of this plan's work (user must ask per turn)"
+  - "DF5: tech-debt: remove the analytics=1 mode of /history and the hidden chart markup of v10_compat.js (older tests still use them)"
+
+checklist:
+  - '- [x] BATCH_1: chart maths with node tests (TDD)'
+  - '- [x] BATCH_2: core chart, one dot per site, smooth line, straight type averages, chips'
+  - '- [x] BATCH_3: Total ISK strip replaces the old panel'
+  - '- [x] BATCH_4: escalation switch'
+  - '- [x] BATCH_5: corp reference per site type'
+
+# CRITIQUE-LOG
+# R1 HAS_CRITICAL C1 line broken at a pause and false pauses under a type filter -> one continuous line (INTERVIEW A7), pauses found from all sites (LAYOUT.pause), caption, K8, BATCH_1 and BATCH_2 acceptance aligned, case with 4 sites 4 days apart added
+# FIXED R1 M1 both row forms (CORP.row_forms, BATCH_1); M2 corp fetch only on use of the chip, with answer texts; M3 provisional sites hollow and in no line, average or count; M4 panel header wraps at 375px
+# FIXED R1 m1 grey cross for unknown types; m2 fallback to the first three types; m3 end-label wording; m4 strip test switches all types on; m5 SITE_COUNT; m6 options carried by the period links; m7 split_default; m8 small_text; m9 load_error
+# NOTE R2 pass found no critical, then edited for R3, so its hash 80f91cdf no longer matches
+# FIXED R2 m10 only ok and no_player_corp are kept; m11 show=corp makes one request, none with the flag off; m12 a site without a rate keeps its slot; m13 slot distances 1, 1.5, 2.5; m14 fixed order for left-out labels; m15 session-end salvage named; m16 caption explains hollow dots
+# FIXED R2 new user rule (followup-1 INTERVIEW Q8) DESIGN.REACHABILITY, checked in BATCH_2 and BATCH_5; BATCH_5 now also depends on BATCH_4, because it checks the whole table
+# R2 CLEAN HASH=80f91cdf1ba22c1097465117df7fd8f68e8128f795cf5bc67379bcff11ca2177
+# ACCEPTED_RISKS R3 m17 reachability count: further site types are 1 click on a visible chip, not 0 (first three types are 0); wording only, 3-click rule holds. browser-qa counts per type.
+# ACCEPTED_RISKS R3 m18 "waiting for ESI" counter also covers confirmed sites made provisional by a pending sibling; tooltip explains it; executor may use "not final yet" wording.
+# ACCEPTED_RISKS R3 m19 BATCH_5 chip test needs a seed with at least two site types and a stubbed corp answer, else the all-sites trend or corp chip is absent.
+# R3 CLEAN HASH=a2d90dd291abdd2967e104bdf35269f2b3d803097acbdddad040fc6222548e80
+# NOTE R3 CLEAN above applied to a2d90dd2; the one-exception wording and BROWSER_QA_BOOT were edited afterwards, so R4 re-checked those edits
+# ACCEPTED_RISKS R4 m20 BATCH_5 acceptance says the sibling table "holds" without naming the one 4-click Tracker exception; oracle and DESIGN.REACHABILITY name it.
+# ACCEPTED_RISKS R4 m21 the pytest seed for the BATCH_5 chip test also needs ESI-confirmed own runs with a ship so both like-for-like numbers exist.
+# ACCEPTED_RISKS R4 m22 ledger hygiene only, covered by the NOTE above.
+# R4 CLEAN HASH=51f48ec19a06e3d74ffd0db1297204d209c25b1ddb7b02cbeb3e3b7d45d6d77a

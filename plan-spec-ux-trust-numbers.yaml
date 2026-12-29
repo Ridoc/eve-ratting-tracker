@@ -1,0 +1,1176 @@
+# plan-spec-ux-trust-numbers.yaml
+plan: ux-trust-numbers
+CRITIQUE_REQUIRED: true
+REPO: /home/zeno/projects/eve-ratting-tracker-fork   # branch main @ 98a9ee9, tree clean except untracked plan-specs; APP_VERSION 10.0.0 (app.py:20)
+GOAL: >-
+  What you see is what you get: every ISK number says whether it is pending, estimated or
+  ESI-confirmed and can be broken down; the running screen shows expected pace; per-site loot and
+  salvage roll into totals; the tracker flow uses plain verbs and real routes; the sidebar drops from
+  eight items to six (Corp dissolved into History and Settings, Characters and Progression merged into Pilots);
+  legacy page-patching scripts and the CSS pile are retired last, in small verified steps.
+
+EXECUTION_NOTES:
+  - main session executes every batch itself; there is no build subagent
+  - >-
+    before BATCH_1 ask the user whether to work on a new local branch feat/ux-trust-numbers (current
+    branch is main). Never push and never rebuild or deploy production inside this plan; the user must
+    ask for that per turn (DF5)
+  - >-
+    no per-batch commits; commit only when the user asks; commit messages end with
+    "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+  - the decision log lives in the gitignored ROOT/.claude-docs (C2/C3/C4 are main's)
+  - >-
+    CACHE_BUST: every batch that edits static/react/main.tsx bumps the app.js token in
+    templates/react.html:30 (now -ledger2) to -trust1, -trust2, ... It must match
+    \?v=.+-[a-z]+\d+$ (tests/test_ship_ui.py:213). Every batch that edits static/tracker.js bumps
+    tracker-next-N in main.tsx:13 (now 5, test needs >=3). Every edited css/js file loaded with ?v=
+    gets a new token
+  - wiki wins on site data (history-ledger-ux#7); researcher checks wiki.eveuniversity.org, never invent triggers or escalations
+  - >-
+    LEGACY_FREEZE_UNTIL_CLEANUP: beta_features.js, beta_features_v2.js, prod_update_v3.js,
+    release_v4.js, site_results.js, batch1_ui.js, eve_shell.js, next_update_v2.js are edited ONLY in
+    BATCH_11 to BATCH_14 (history-ledger-ux#8). BATCH_1 to BATCH_10 keep LEGACY_DOM_CONTRACT intact
+  - >-
+    SNAPSHOT (M4, durable, for ROLLBACK): before BATCH_1 (name after-BATCH_0) and after each batch
+    passes its gates (after-BATCH_n), run from ROOT:
+    idx="$(git rev-parse --git-path ux-trust.index)"; rm -f "$idx";
+    GIT_INDEX_FILE="$idx" git read-tree HEAD;
+    GIT_INDEX_FILE="$idx" git add -A -- . ':(exclude)plan-spec-*.yaml';
+    sha=$(git commit-tree "$(GIT_INDEX_FILE="$idx" git write-tree)" -p HEAD -m "ux-trust-numbers snapshot after-BATCH_n");
+    git update-ref refs/ux-trust/after-BATCH_n "$sha"; rm -f "$idx".
+    A throwaway index captures tracked AND new untracked files (git stash create would drop new
+    files) without touching the real index, the working tree or any branch. The ref lives in the
+    repo's own object store, so it survives session end, reboots and git gc, and a plain push never
+    sends it. These are snapshot objects, not branch commits (the no-per-batch-commits rule holds).
+    Refs are deleted (git update-ref -d) only when the user says so. Snapshots are cumulative, never
+    per-batch reverse patches, because several batches edit the same files
+  - >-
+    TESTS_UPDATED lists the existing tests a batch may change; a test is changed only where the batch
+    deliberately changes that text, id or route, never weakened to make it pass
+  - >-
+    a "NEW:" path inside a later batch means a file created by an earlier batch of this plan
+    (plan_lint checks file existence at plan time)
+
+PREREQ_AGENTS:
+  product-owner: NOT_NEEDED (user supplied a ranked scope)
+  ux-designer: >-
+    DONE (mockups for the running screen and the completion dialog approved by the user, folded into
+    DESIGN.COMPLETION_DIALOG and DESIGN.RUNNING_SCREEN). The sidebar has no mockup; ux-reviewer uses
+    DESIGN.SIDEBAR plus its generic checklist
+
+INTAKE:
+  entry_points:
+    - GET /api/site-times (app.py:1581-1589) and POST /api/run/{rid}/prepare-completion (app.py:1507-1516), the estimate sources
+    - POST /api/run/{rid}/bonus (app.py:1544-1573), the per-site loot/salvage write
+    - enrich (app.py:1148-1160), session_performance (app.py:1162-1220), GET /history (app.py:2047-2085), history_csv (app.py:2087-2114), dashboard_payload (app.py:1267-1320)
+    - HTML routes GET / (app.py:1322), /dashboard (1328), /progression (1957), /history (2047), /corp (2125), /statistics (2131); new GET /settings and GET /pilots (BATCH_8) and the tab paths GET /history/corp, /pilots/progression, /settings/corp-sharing (BATCH_10)
+    - static/tracker.js startForm, setupVariants, runningView, renderRecent, showQuickResult, finishResult, showEndSession (94-275, 394-528)
+    - static/react/main.tsx Shell nav (line 11), App router (66), DashboardPage (15), HistoryPage (18-25), RunEditModal (27), CharactersPage (29), CorpPage (54-62), SettingsPage (63), StatisticsPage (65)
+    - templates/react.html asset list (lines 7-36)
+  out_contracts:
+    - "/api/site-times gains the additive key estimate (DESIGN.ESTIMATE); existing keys unchanged"
+    - "prepare-completion gains the additive key estimate (same shape); bounty_pending stays"
+    - "every enrich()ed run gains bounty_state (pending|confirmed); total_isk adds per-run loot_value and salvage_value"
+    - "session rows of session_performance and of /history gain pending_runs; /history session dicts keep \"total\" ESS-free (A34) and gain ess and total_with_ess; loot/salvage = session value + sum of per-run values"
+    - "estimate carries unit fleet plus per_pilot (DESIGN.ESTIMATE); dashboard_payload stats gains today_pending_runs"
+    - "CSV gains loot_value_isk and salvage_value_isk before total_isk"
+    - "/api/corp output is unchanged and never carries loot or salvage"
+    - >-
+      routes: /settings and /pilots are new (BATCH_8), as are the tab paths /history/corp,
+      /pilots/progression and /settings/corp-sharing (BATCH_10); for signed-in users /?view=settings,
+      /progression?view=characters, /progression and /corp answer 302 to /settings, /pilots,
+      /pilots/progression and /history/corp (days=7 kept, DESIGN.SIDEBAR.routes); /, /history,
+      /dashboard and /statistics keep their URLs; the moved pages keep their boot keys
+    - "kept DOM ids: #startBtn #pauseBtn #completeBtn #cancelBtn #saveNext #cancelCompletion #anomaly #variant #refTimeBox #refShipSelect #refTimeDelta #sLoot #sSalvage #lootValue #salvageValue #finishSession #totalIskPanel and the classes .global-sync-card .side-nav .page-access-title .queue-modal, plus the per-page shell classes .page-<id> (A39)"
+  acceptance_oracles:
+    - each batch's acceptance line plus TEST_CMD with only KNOWN_FAILURES failing
+    - browser-qa flows on BROWSER_QA_BOOT for every user-facing batch
+    - BATCH_14 computed-style fingerprint diff (tools/css_fingerprint.py) must be empty
+  dependencies:
+    - no new packages (package.json and requirements files unchanged)
+    - disposable postgres:16 test container and the Playwright chromium already used by tests/conftest.py
+    - wiki.eveuniversity.org for any site data change (researcher)
+  rollback: see ROLLBACK; every batch is restorable from its durable snapshot ref refs/ux-trust/after-BATCH_n, new DB columns are additive
+
+INTERVIEW:
+  source: run by the main session with the user; resolved answers relayed in main's spawn prompt
+  questions:
+    - id: Q1
+      topic: scope
+      subtopic: review lens
+      q: What should this review cover?
+      a: >-
+        Review the app through a "what you see is what you get" lens, covering ISK/h trust AND the
+        usability and intuitiveness of the app itself.
+    - id: Q2
+      topic: scope
+      subtopic: local game-log companion
+      q: Include a local game-log companion / overlay strip?
+      a: No. The user said ignore it (dropped).
+    - id: Q3
+      topic: product_decision
+      subtopic: loot and salvage input
+      q: How are loot and salvage captured, and may pasted loot be used for estimation?
+      a: The ISK VALUE is entered after the run only; pasted loot is never used for estimation.
+    - id: Q4
+      topic: product_decision
+      subtopic: wave tracking
+      q: Should wave tracking be prompted or required?
+      a: >-
+        Wave tracking stays OPTIONAL: no prompting, and nothing breaks if the wave stepper is never used.
+        Per-wave timing only if the stepper is used.
+    - id: Q5
+      topic: priority
+      q: Rank the work from most to least important.
+      a: >-
+        1. Trust numbers. A: estimated bounty + ISK/h in the completion dialog, with a consistent
+        "pending"/"est." badge that turns "confirmed" when ESI syncs, used app-wide. F: hover/tap
+        breakdown of totals (bounty, ESS, loot, salvage, escalation).
+        2. B: the running screen shows expected pace (~ISK/h, est.) plus progress vs the user's usual
+        finish time, with the user's own average and the corp same-ship reference side by side, and
+        bounty shown as "pending, ESI last sync N min ago".
+        3. D: per-site loot and salvage ISK entered at completion (optional, collapsed row), rolled into totals.
+        4. UX polish: wording (never "Delete Test"; verbs Start, Pause, Complete, Discard); real routes
+        for Characters and Settings; a "Run same as last time" one-click start; a site card replacing
+        bare dropdowns; per-wave timing only if the stepper is used (optional).
+        5. Sidebar regroup.
+        6. Tracker cleanup: UNFREEZE the legacy scripts (beta_features.js, prod_update_v3.js,
+        release_v4.js, site_results.js) so their page-patching can be removed or replaced by React/real
+        code, and consolidate the CSS (style.css, v10*.css, beta_features*.css, batch1_ui.css,
+        tracker_next.css, etc.). Do this last, in small verified steps, because it is the riskiest. It
+        also supports the deferred mobile/desktop CSS issues on /statistics (keep those optional and last).
+    - id: Q6
+      topic: product_decision
+      subtopic: estimate source
+      q: What feeds the estimate, and what shows when there is too little history?
+      a: >-
+        The user's OWN past runs of that site+variant (ISK per run and ISK/h), with the corp's numbers
+        for the SAME SHIP shown next to it as a reference, never blended into the user's average. The
+        planner decides a minimum run count (suggested 3) and what to show with fewer runs (hide the
+        estimate, show just "pending"); record it as an explicit assumption.
+    - id: Q7
+      topic: outcome
+      subtopic: approved mockups
+      q: Are the running-screen and completion-dialog mockups approved?
+      a: >-
+        Approved. Running screen: timer, expected pace ~41M/h est., a progress bar with a usual-finish
+        marker, and cards for your average / corp same ship / bounty pending with ESI last sync.
+        Completion dialog: Time, Bounty "~38.4M pending", ISK/h "~163M/h est.", an explanation line,
+        optional Loot value and Salvage value ISK rows, the existing escalation/rare/note fields, and
+        buttons "Back to run" and "Save and next site".
+    - id: Q8
+      topic: product_decision
+      subtopic: sidebar
+      q: How should the sidebar be arranged?
+      a: >-
+        User: "I'm not sure. A is too cramped, i'd say what we coudl fold into somehwere else, eg.
+        statistics can be added somehwere else. same as corp - here we just get reference data from
+        others, this coud be implemented in a smart way into other tabs." Main then proposed a
+        four-item sidebar (ux-trust-numbers#8); the user answered "critically assess what can really go
+        together and ask me for the choises again". After main's reassessment the user chose "6 items,
+        Corp dissolved (Recommended)" (ux-trust-numbers#9): Tracker; History plus a Corp compare tab
+        holding the /corp comparison tables; Dashboard as Overview only (no Statistics or Progression
+        tabs); Statistics stays its own page on its unchanged route; Pilots merges Characters and
+        Progression on one page (tabs Characters / Progression); Settings plus a Corp sharing options
+        tab. Corp reference data also appears in Tracker (site card, running screen, result dialog) and
+        History. Old URLs /corp, /progression, /progression?view=characters and /?view=settings redirect
+        to the new homes. Folding Statistics into Dashboard is deferred (DF11).
+    - id: Q9
+      topic: scope
+      subtopic: legacy scripts frozen earlier
+      refs: history-ledger-ux#5
+      recheck: adapted
+      applies_when: ux-trust-numbers cleanup batches BATCH_11 to BATCH_14 only; earlier batches leave legacy files untouched
+      q: history-ledger-ux#5 kept the legacy scripts unedited; still frozen?
+      a: >-
+        No. UNFREEZE beta_features.js, prod_update_v3.js, release_v4.js, site_results.js so their
+        page-patching can be removed or replaced by React/real code; do it last, in small verified steps.
+    - id: Q10
+      topic: scope
+      subtopic: deferred statistics responsive CSS
+      refs: stats-corp-wave-enhancements#5
+      recheck: adapted
+      applies_when: optional last batch BATCH_15, after the CSS consolidation; still no horizontal slider
+      q: The /statistics mobile/desktop render issues were deferred; include them now?
+      a: The user deferred those; keep them optional and last.
+  open_questions: []
+
+SETUP:   # main session, before BATCH_1; nothing touches production
+  - >-
+    docker run -d --rm --name eve-tracker-test-pg2 -e POSTGRES_USER=tracker_test
+    -e POSTGRES_PASSWORD=test_only_password -e POSTGRES_DB=tracker_test -p 127.0.0.1:55433:5432 postgres:16
+    (disposable; reuse if already running; NEVER point tests at production)
+  - .venv and node_modules exist (checked 2026-12-22); if missing, rerun SETUP of plan-spec-history-ledger-ux.yaml
+  - BASELINE - run TEST_CMD once before any edit and record the failing node ids; they must equal KNOWN_FAILURES, else stop and report
+  - >-
+    FAILPOINT - run the two deterministic KNOWN_FAILURES tests alone and record the file:line of the
+    assertion each fails on. Every assertion below that line never runs, so it is no oracle (A33);
+    MOVED_ASSERTIONS lists which ones move into passing tests
+
+TEST_CMD: &TEST_CMD >-
+  cd /home/zeno/projects/eve-ratting-tracker-fork && npm run build:frontend &&
+  { ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55433/tracker_test
+  .venv/bin/python -m pytest tests -q --ignore=tests/test_accounts.py;
+  ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55433/tracker_test
+  .venv/bin/python -m pytest tests/test_accounts.py -q; }
+TEST_PASS_RULE: >-
+  both pytest invocations always run (Playwright UI tests and tests/test_accounts.py stay in separate
+  processes); PASS iff the build succeeds and every failing node id is in KNOWN_FAILURES; qa-tester
+  quotes failing ids verbatim. A batch that edits a KNOWN_FAILURES test runs it alone and shows it still
+  fails on the same pre-existing assertion as BASELINE.
+KNOWN_FAILURES:
+  - tests/test_prod_v3.py::test_global_navigation_shell_clock_and_sync
+  - tests/test_tracker_ui.py::test_esi_failure_health_layout_and_unconfigured_state
+  - tests/test_corp_ui.py::test_fit_toggle_visibility_and_persistence   # flaky; rerun once alone before treating it as known
+MOVED_ASSERTIONS:   # M1; never cite a KNOWN_FAILURES test as a batch oracle
+  rule: >-
+    an assertion below a KNOWN_FAILURES test's FAILPOINT that a batch depends on is cut from that test
+    and pasted, adapted only for the batch's intended change, into a passing test; the failing test
+    keeps its pre-existing failing assertion unchanged. If a moved assertion fails in its new home,
+    that is a real regression to fix, not a known failure
+  M-A: >-
+    tests/test_prod_v3.py:33-38 shell loop (.eve-time, .global-sync-card, .side-nav, clock not
+    "--:--:--" on every page) -> NEW tests/test_routes_nav.py::test_shell_on_every_page, created in
+    BATCH_8 over /, /dashboard, /history, /statistics, /progression, /corp, /pilots, /settings and the
+    old /progression?view=characters and /?view=settings; BATCH_10 adds /history/corp,
+    /pilots/progression and /settings/corp-sharing plus the exactly-6-links check (oracle for BATCH_8,
+    BATCH_10, BATCH_12)
+  M-B: >-
+    tests/test_tracker_ui.py:300-305 global sync status on /dashboard (visible, no "Next check", no
+    "pending bounty data") -> NEW tests/test_routes_nav.py::test_global_sync_status_on_dashboard,
+    created in BATCH_8 (oracle for BATCH_12)
+  M-C: >-
+    tests/test_tracker_ui.py:307-315 unconfigured-ESI state (start label, "ESI not configured",
+    #syncBtn disabled) -> NEW tests/test_trust_ui.py::test_unconfigured_esi_start_label, created in
+    BATCH_7 with the new "▶ Start" label (oracle for BATCH_7, and BATCH_13 for the status text)
+  fallback: if FAILPOINT shows a listed assertion actually runs before the failure, it stays where it is and still counts as an oracle; record that in C3
+FOCUS_CMD: >-
+  inner loop only: same env, .venv/bin/python -m pytest <the batch's NEW and TESTS_UPDATED files> -q;
+  qa-tester always runs TEST_CMD
+
+BROWSER_QA_BOOT:   # never real SSO; 127.0.0.1:8000 is taken on this host
+  - workdir = new empty dir under the session scratchpad; copy app.py, accounts.py, static, templates into it (as tests/conftest.py:44-50)
+  - >-
+    env as tests/conftest.py:54-72: TRACKER_HOST=127.0.0.1, TRACKER_DB_PATH=<workdir>/ratting_tracker.db,
+    DATABASE_URL="", APP_ACCESS_KEY="", TRACKER_PORT=<free port, never 8000>, EVE_CLIENT_ID=test-client-id,
+    EVE_CLIENT_SECRET="", EVE_CALLBACK_URL=http://127.0.0.1:<port>/callback,
+    ESI_AUTO_SYNC_INITIAL_DELAY_SECONDS=3600, ESI_SHIP_DETECT=0, CORP_OPTIN_AFFILIATION=0
+  - start /home/zeno/projects/eve-ratting-tracker-fork/.venv/bin/python app.py with cwd=workdir; wait for GET /health 200
+  - >-
+    seed as tests/conftest.py:103-133 (user 1, auth session token + csrf, character 90000001
+    "Playwright Pilot", ship Praxis) plus: 4 complete ESI-confirmed runs of Angel Haven variant
+    "Rock Haven · Pirate Gate" in the last 90 days (bounty 30M-45M, 12-16 min, ships_json Praxis),
+    2 confirmed runs of Angel Hub (below the minimum), 1 pending run (esi_synced_at NULL), one complete
+    session with loot/salvage and one ESS event, one run with a Sold escalation and one with a rare spawn;
+    cookie tracker_session=<raw token> on 127.0.0.1
+  - never click Sync ESI; stop only the server process it started; delete the workdir afterwards
+
+ASSUMPTIONS:
+  A1: VERIFIED app.py:1581-1589 GET /api/site-times is user-scoped and validates anomaly/variant; tests pin only existing keys (tests/test_ship_tracking.py:1664-1716), so an additive estimate key is backward compatible
+  A2: VERIFIED app.py:746-771 site_time_summary counts ESI-pending runs for TIME (tests/test_ship_tracking.py:1617); the estimate needs its own confirmed-only pool and must not change that function
+  A3: VERIFIED app.py:719-728 + 1073-1137 esi_synced_at NULL means bounty pending; reconcile_bounties sets it, so confirmed == esi_synced_at IS NOT NULL
+  A4: >-
+    UNVERIFIED (product default, suggested by main): ESTIMATE_MIN_RUNS = 3 ESI-confirmed own runs of the
+    exact site+variant within SITE_TIME_DAYS = 90 (app.py:32); below that the server returns null numbers
+    and the UI shows only "pending"
+  A5: UNVERIFIED (product default) confirmed runs with combined_bounty <= 0 are left out of the estimate pool (a missed reconcile looks like a zero)
+  A6: VERIFIED app.py:1507-1516 prepare-completion returns run + escalations + bounty_pending True; tracker.js:394-408 passes them to showQuickResult (409-452)
+  A7: VERIFIED static/beta_features.js:38-47 applyEscalationModalRules reads the text of "#modalContent .modal-head h2" as the site name; the h2 must stay the anomaly until BATCH_11
+  A8: >-
+    VERIFIED static/site_results.js:23-41 needs #gotRare, #rareFields, #gotRareLoot and the ".toggle-row
+    span" / ".mini-toggle span" in the completion modal; site_results.js:98-130 and beta_features.js:81
+    re-serialize /bonus bodies but keep unknown keys
+  A9: VERIFIED static/beta_features.js:82 repairStaleEscalations POSTs /api/run/{id}/bonus without loot/salvage keys, so the endpoint must leave loot_value/salvage_value untouched when a key is absent
+  A10: VERIFIED app.py:836-847 corp_load_runs SELECTs a fixed column whitelist; main.tsx:40,46 consent copy promises loot/salvage are never shared; tests/test_corp_sharing.py:924 pins the output key whitelist
+  A11: VERIFIED app.py:206 sessions has loot_value/salvage_value; runs has neither (app.py:203,219-220)
+  A12: >-
+    VERIFIED app.py:2064 the History session dict "total" is bounty+loot+salvage+bonus WITHOUT ESS, while
+    session_performance (app.py:1186) adds ESS. "total" must stay exactly that (A34): the frozen
+    Dashboard Total ISK panel adds every ESS event on top of it. So BATCH_3 leaves "total" unchanged and
+    adds "ess" (sum of that session's assigned ess rows, already loaded at app.py:2054) plus a new key
+    "total_with_ess" = total + ess. The React History Total cell, its Breakdown and the ESS case of
+    tests/test_income_regressions.py use total_with_ess, so the user's F list (ESS is a part of totals)
+    holds on screen
+  A33: >-
+    UNVERIFIED (plan-critic R1): tests/test_prod_v3.py::test_global_navigation_shell_clock_and_sync
+    fails before its nav loop at :33, and
+    tests/test_tracker_ui.py::test_esi_failure_health_layout_and_unconfigured_state fails before :300,
+    so those later assertions never run. SETUP FAILPOINT checks this; MOVED_ASSERTIONS acts on it
+  A34: >-
+    VERIFIED static/next_update_v2.js:21 the Dashboard #totalIskPanel (frozen until cleanup) sums
+    money(s.total) of every /history session plus money(e.amount) of every ESS event in the period.
+    A History "total" that included ESS would count assigned ESS twice
+  A35: >-
+    VERIFIED app.py:1172-1174 session_performance skips sessions without runs (`if not rr: continue`),
+    while GET /history lists every complete session (app.py:2053, 2061-2063). A run-less session (for
+    example ESS-only) therefore has a History row and panel income but no Dashboard row
+  A36: >-
+    VERIFIED app.py:706-717 + 720-745 corp numbers are per pilot (pilot_bounty uses that character's
+    bounty_split_json share, or combined_bounty only for a solo run, and skips multi-pilot runs
+    without a split), while combined_bounty in the own estimate is the whole fleet's bounty per run
+  A37: >-
+    VERIFIED app.py:1275-1290 the Tracker "Today's" cards are ESI wallet day totals across connected
+    characters and do not depend on runs; a pending run is one whose bounty is not yet matched to
+    wallet entries (esi_synced_at NULL)
+  A13: VERIFIED accounts.py:215-224 any non-public GET without a session gets the 200 login page before routing (public = /login, /callback, /health, /static/, /art/); /settings, /pilots, /history/corp, /pilots/progression and /settings/corp-sharing are protected without extra code; redirects only run for signed-in users
+  A14: VERIFIED main.tsx:66 router shows SettingsPage on view=settings and CharactersPage on /progression?view=characters; main.tsx:11 nav has 8 entries (Dashboard, Tracker, History, Progression, Statistics, Characters, Corp, Settings)
+  A15: VERIFIED static/prod_update_v3.js:12-13 (View Details training-queue modal) and beta_features.js:60,70 (Settings "Beta" version, Characters local snapshot time) only run on the old URLs, so BATCH_8 must port them to React (tests/test_prod_v3.py:41-47)
+  A16: VERIFIED tests/test_tracker_ui.py:5-10 and 6 other files define base_url(page) by splitting on route markers; any page on /settings, /pilots or a tab path such as /pilots/progression breaks them, so BATCH_8 switches all 7 to urlsplit
+  A17: VERIFIED tests/test_ship_ui.py:203-214 cache-bust patterns; react.html:30 is -ledger2; main.tsx:13 is tracker-next-5
+  A18: >-
+    VERIFIED static/tracker.js:132-184 the running screen already fetches /api/site-times and
+    /api/corp?days=30 and renders #refTimeBox lines asserted verbatim in tests/test_stats_wave_ui.py:316,353-354
+  A19: VERIFIED app.py:849-943 corp ship_sites rows are per (ship, site) with avg_isk, avg_isk_hr, avg_duration, runs, pilots; no variant dimension, so the corp reference is labelled all variants
+  A20: VERIFIED app.py:1229-1265 prefs last_site, last_participants (connected only), last_variants; tracker.js:300-315 startRun posts {anomaly, variant, participants}
+  A21: >-
+    VERIFIED static/site_selector.js:351-379 already renders the site card for #anomaly; #variant is a
+    bare select (tracker.js:94-116) used by tests via select_option (tests/test_tracker_ui.py:77,
+    tests/test_stats_wave_ui.py:293)
+  A22: VERIFIED static/tracker.js:185-256 the wave stepper keeps its state in sessionStorage and is optional
+  A23: VERIFIED static/eve_shell.js injects next_update.css, next_update_v2.css, prod_update_v3.css, release_v4.css at runtime after the react.html links, and batch1_ui.js re-appends batch1_ui.css last, so the effective cascade order differs from react.html (BATCH_14)
+  A24: VERIFIED static/release_v4.js:3-20 rewrites fetch('/history?days=N') to analytics=1 for next_update_v2.js getHistory and prod_update_v3.js:14 hist()
+  A25: VERIFIED app.py:1154-1159, 1180, 2064, 2104-2109 every total ignores escalation_sale_value unless the status is Sold or Ran Myself, so dropping repairStaleEscalations changes no displayed number
+  A26: >-
+    VERIFIED INTERVIEW Q8 + .claude-docs/decisions/ux-trust-numbers.md (#9): the user chose the six-item
+    sidebar in chat (relayed by main): Tracker, History (+ Corp compare tab), Dashboard (Overview
+    only), Statistics (own page), Pilots (Characters / Progression tabs), Settings (+ Corp sharing
+    tab); Corp is no longer a sidebar item. The URL shape of the tabs is the planner's choice (A38)
+  A27: >-
+    UNVERIFIED interpretation - "History (fit-by-site comparison)" means a corp same-ship, same-site
+    reference line inside each History run's breakdown popover, with no new table column (no legacy DOM change)
+  A28: UNVERIFIED - no external consumer depends on CSV column positions; loot/salvage columns go before total_isk
+  A29: VERIFIED tests/conftest.py seeds user 1, character 90000001 "Playwright Pilot", system W-16DY, ship Praxis
+  A30: VERIFIED browsers keep the URL fragment across a 302 whose Location has none (RFC 9110 10.2.2), so /progression?view=characters#char-1 lands on /pilots#char-1
+  A31: >-
+    VERIFIED static/tracker.js:145-162 renderRefTimes already picks the reference ship (main pilot's
+    entry of run.ships, else the #refShipSelect choice) and finds the matching corp ship_sites row by
+    ship_type_id or ship name; the running-screen corp card reuses that row and follows the select
+  A32: VERIFIED .claude-docs/decisions/history-ledger-ux.md:39 records the beta_features.js applyEscalationModalRules console TypeError as a known, left-in bug
+  A38: >-
+    VERIFIED legacy scripts key on location.pathname: "/history" in site_results.js:62
+    (splitHistoryResults), prod_update_v3.js:10-11 (exportsOff, historyTime) and beta_features.js:64,82;
+    "/progression" in beta_features.js:59 (relabel of the first .progression-metrics card to "Recent
+    Bounty ISK/h") and beta_features.js:78-79 (recommendationBox, #betaRecommendation), plus the
+    characters view (beta_features.js:70, prod_update_v3.js:13, ported in BATCH_8); no script keys
+    on /corp, /statistics, /settings or /pilots. So the tabs are separate paths (/history/corp,
+    /pilots/progression, /settings/corp-sharing), never ?tab= on /history, where the History patchers
+    would run over the Corp tables; and the two /progression-only items stop firing once Progression
+    leaves that path, so BATCH_10 ports them to React (no legacy file is edited before BATCH_11)
+  A39: >-
+    VERIFIED main.tsx:11 Shell sets class "app-shell page-"+active; style.css, v10.css and v10_hd.css
+    scope rules by .page-progression, .page-characters, .page-settings and .page-history, and
+    v10_compat.js tests .page-history. So the Shell keeps today's page ids (characters, progression,
+    corp, settings, ...) for that class and takes a separate nav id (pilots, history, settings) for the
+    highlighted sidebar item; the moved pages keep their look and v10_compat.js never runs on /history/corp
+  A40: >-
+    VERIFIED tests/test_accounts.py:72 and tests/test_ship_tracking.py:85 build TestClient with
+    follow_redirects=False, and tests/test_tracker_api.py:13 uses httpx.Client (0.29.0 in .venv, no
+    redirect following by default). So the GET /progression calls in tests/test_ship_tracking.py:1394
+    and tests/test_tracker_api.py:223,236 move to /pilots/progression in BATCH_10. Playwright page.goto
+    follows redirects, so tests/test_release_v4.py:107 and tests/test_ship_ui.py:138,144,156
+    (/progression?days=7) keep passing through the redirect because days=7 is carried
+
+DESIGN:
+  ESTIMATE:   # BATCH_1
+    constant: ESTIMATE_MIN_RUNS = 3 next to SITE_TIME_DAYS (app.py:32)
+    function: site_bounty_estimate(runs, *, anomaly, variant, cutoff, now), pure, next to site_time_summary
+    pool: >-
+      own runs (caller passes user-scoped rows) with status complete, anomaly equal, ended_at within
+      [now-90d, now], effective_run_seconds > 0, esi_synced_at set, combined_bounty > 0, and
+      norm(variant) equal, where norm(v) = v or "Default". No whole-site fallback: variants differ in
+      spawns, so blending them would be a guess
+    per_run: bounty = combined_bounty (WHOLE FLEET, all participants of the run); isk_hr = bounty / seconds * 3600
+    output: >-
+      {variant, runs: n, min_runs: 3, ready: n >= 3, days: 90, unit: "fleet", avg_bounty, median_bounty,
+      avg_isk_hr (mean of per-run isk_hr, same convention as aggregate_pilot_entries), median_seconds,
+      per_pilot}; every number is null when ready is false, so a client cannot show an estimate by mistake
+    per_pilot: >-
+      M2 units: a list of {character_id, runs, ready, avg_bounty, avg_isk_hr} over the same pool, where
+      each pilot's bounty per run = pilot_bounty(run, cid) (app.py:706, the rule corp numbers use, A36);
+      runs where it is None are skipped for that pilot; ready = that pilot's runs >= 3, numbers null
+      otherwise. Character ids come only from the user's own run rows. This is the only own figure ever
+      shown next to a corp number
+    wiring: >-
+      GET /api/site-times adds estimate from its existing runs query; prepare-completion adds estimate
+      from a user-scoped SELECT of complete runs of the prepared run's anomaly; enrich adds
+      bounty_state = confirmed if esi_synced_at else pending
+  BADGE:   # BATCH_2, used everywhere afterwards
+    markup: <span class="trust-badge is-pending|is-est|is-confirmed">pending|est.|confirmed</span>, same in tracker.js (trustBadge) and React (TrustBadge)
+    rules: >-
+      a run's bounty shows pending while bounty_state is pending and confirmed once it is confirmed; a
+      number derived from the estimate shows est.; an aggregate row with pending_runs > 0 shows pending
+      with title "N of M runs await ESI"
+    surfaces: >-
+      completion dialog, running screen (BATCH_4), Tracker recent cards, Tracker "Today's Bounty" card
+      subtitle (m2, A37: "ESI wallet total · N of today's runs not matched yet" where N =
+      stats.today_pending_runs = own complete runs ended on the same "today" as the wallet cards with
+      esi_synced_at NULL; no subtitle when N = 0), History runs Bounty cell, History session rows,
+      Dashboard recent session rows (.mock-recent-row)
+  COMPLETION_DIALOG:   # approved mockup; BATCH_2, BATCH_6, BATCH_10
+    head: eyebrow "Site complete", h2 = anomaly (LEGACY_DOM_CONTRACT L1)
+    summary: >-
+      Time = duration_label. Bounty = "~38.4M" + pending badge when estimate.ready, else the pending
+      badge alone. ISK/h = "~163M/h" + est. badge when ready (avg_bounty / this run's duration_seconds *
+      3600), else the pending badge alone. If the run is already confirmed, show the real bounty and
+      isk_hr with the confirmed badge
+    explanation: >-
+      p#estimateNote. Ready: "Whole-fleet estimate from your N confirmed runs of <site> · <variant> (90
+      days). Bounty is confirmed when ESI syncs." Not ready: "Not enough confirmed runs of this variant
+      for an estimate yet (N of 3). Bounty is confirmed when ESI syncs."
+    loot_row: BATCH_6, see RUN_LOOT
+    kept: ship fits box, escalation and rare fields, note field (all ids unchanged)
+    cancel_note: '"Back to run returns to the timer without saving." replaces the "Cancel Completion returns you..." line'
+    buttons: '#cancelCompletion "Back to run", #saveNext "Save and next site"'
+  BREAKDOWN:   # F, BATCH_3
+    component: >-
+      React Breakdown({total, parts}) renders the displayed total as button.breakdown-trigger
+      (aria-expanded, aria-controls) and a div.breakdown-pop listing parts; hover or focus opens it on
+      pointer devices, tap or Enter toggles, Escape and outside click close it; zero parts are hidden
+      except Bounty
+    sum_rule: >-
+      M3: the trigger and each part carry their raw ISK value in a data-isk attribute; the raw part
+      values sum EXACTLY to the raw total (tests compare round(x*100) integers, so float noise cannot
+      hide or fake a gap); parts and total use the same formatter (fmtM-equivalent); because each
+      shown figure is rounded on its own, the displayed parts may differ from the displayed total by
+      at most one unit of the last shown digit, never more
+    parts: Bounty (with badge), ESS, Loot, Salvage, Escalation (sold + ran myself), Rare drop; BATCH_6 splits Loot/Salvage into per site and session
+    surfaces: >-
+      Dashboard metric card "Total ISK" and compact-stat "Total ISK" (sums over perf.rows), Dashboard
+      .mock-recent-row totals, History session Total cell (shows total_with_ess, A12; parts bounty,
+      ess, loot, salvage, escalation, rare), History run Bounty cell (run parts: bounty, escalation,
+      rare, later loot and salvage, run total)
+    legacy_safe: the label span stays the first span inside each .metric-card and .mock-recent-row (LEGACY_DOM_CONTRACT L6)
+  RUNNING_SCREEN:   # approved mockup; BATCH_4
+    pace: >-
+      section#paceBox above #refTimeBox. Expected fleet pace "~41M/h" + est. badge and the label "whole
+      fleet" from estimate.avg_isk_hr when ready, else the pending badge and "Needs 3 confirmed runs of
+      this variant (you have N)"
+    progress: >-
+      m1: div#finishProgress role=progressbar, value = elapsed effective seconds / usual finish. Usual
+      finish = estimate.median_seconds when estimate.ready (label "usual finish · your confirmed runs,
+      this variant"), else site-times overall.median_seconds labelled with its real scope ("this
+      variant" or "all variants" from st.scope, incl. pending runs, as the existing "You:" line). A
+      marker at the usual finish; past it the bar turns into an over-time state with "+Xm over usual";
+      hidden when there is no time reference
+    cards: >-
+      M2 units. "Your average · whole fleet" (estimate ~avg_bounty/run, ~avg_isk_hr/h, median time, N
+      runs, 90 days, or pending). "Same ship, per pilot" comparison card with two labelled rows: "You ·
+      <pilot> · per pilot, this variant" = the estimate.per_pilot entry of the reference pilot (the
+      character whose run.ships entry renderRefTimes uses, A31; pending if that entry is not ready) and
+      "Corp · <ship> · per pilot, all variants, 30 days" = the ship_sites row renderRefTimes already
+      resolves (~avg_isk/run, ~avg_isk_hr/h, avg time, runs; or "No corp data for this ship"). "Bounty"
+      (pending badge + "ESI last sync N min ago" from DATA.esi.last_success or last_sync, "not synced
+      yet" if none). Own and corp numbers are never combined (DF6), and a fleet figure is never placed
+      in the corp comparison row
+    data: reuses loadRefTimes (refCache.siteTimes.estimate, refCache.corp); no new requests; timer tick refreshes progress and the minutes-ago text
+    kept: 'every existing #refTimeBox line, #refShipSelect, #refTimeDelta text'
+  RUN_LOOT:   # D; BATCH_5 backend, BATCH_6 UI
+    db: runs gains loot_value and salvage_value DOUBLE PRECISION DEFAULT 0 through the existing ensure_col loop (app.py:219-220, REAL on sqlite)
+    write: >-
+      POST /api/run/{rid}/bonus updates loot_value / salvage_value only when that key is present in the
+      body (max(0, money(v))); absent keys leave the columns untouched (A9); response unchanged
+    totals: >-
+      enrich total_isk = bounty + bonus + loot_value + salvage_value; session_performance rows and
+      /history session dicts get run_loot/run_salvage and session_loot/session_salvage, with
+      loot = session_loot + run_loot and salvage likewise, used in "total" (History: so also in
+      total_with_ess; "total" still never holds ESS, A12/A34); History chart buckets add run
+      loot/salvage on the run's end day; dashboard_payload session gains run_loot/run_salvage sums;
+      CSV inserts loot_value_isk, salvage_value_isk before total_isk and total_isk includes them
+    privacy: corp_load_runs whitelist and corp_stats untouched; a new test proves a corp mate's /api/corp never contains a seeded per-run loot value
+    ui: >-
+      completion dialog details#runLootRow (collapsed) "Loot & salvage value (optional)" with
+      input#runLoot and input#runSalvage (class isk-input, bindIskMask); finishResult sends
+      loot_value/salvage_value only for a field the user filled; History RunEditModal gains #hLoot and
+      #hSalvage (always sent, so a value can be cleared to 0); End Session dialog shows "Already entered
+      per site this session: X loot, Y salvage. Add only what is not counted yet." from DATA.session
+  WORDING:   # BATCH_7
+    labels: '#startBtn "▶ Start", #pauseBtn "⏸ Pause" / "▶ Resume", #completeBtn "✓ Complete", #cancelBtn "Discard"'
+    confirm: '"Discard this run? Nothing is saved to History." replaces the "Delete/cancel this run? Use this for test runs..." prompt'
+    unchanged: End Session button, History Delete buttons (deleting a saved row is a real delete)
+  REPEAT_LAST:   # BATCH_7
+    ui: >-
+      button#repeatLastBtn "↻ Run same as last time" with a small summary "<site> · <variant> · N
+      pilots" at the top of the start form; hidden unless DATA.last_site is supported and at least one of
+      DATA.last_participants is still connected
+    action: >-
+      set #anomaly (dispatch change), #variant (remembered variant), check exactly the remembered
+      participants, then call the existing startRun() so validation and payload stay one code path
+  ROUTES:   # BATCH_8; the tab paths and the /progression and /corp redirects are BATCH_10 (DESIGN.SIDEBAR.routes)
+    settings: GET /settings renders react.html with boot {page settings, data dashboard_payload(), config_ok, version}; React router maps path /settings to SettingsPage
+    pilots: >-
+      GET /pilots (the Pilots page, Characters tab) renders boot {page characters, characters} built by
+      a helper factored out of progression_page (app.py:1959-1967); React maps /pilots to CharactersPage;
+      the boot page id stays characters (A39). No interim /characters URL exists
+    redirects: home() answers 302 Location /settings when view=settings; progression_page answers 302 Location /pilots when view=characters; Location is a constant path (no open redirect)
+    nav_interim: until BATCH_10 regroups the sidebar, the existing Characters and Settings nav entries link to /pilots and /settings
+    ports: >-
+      React QueueModal for "View Details" (class queue-modal, eyebrow "TRAINING QUEUE", columns #, Skill,
+      Target, Remaining, Completes as prod_update_v3.js:12); Last Snapshot in local time with the zone as
+      title; Settings Version row shows "<version> Beta" as today; DashboardCharacters "Manage" links to
+      /pilots; "View Details" href /pilots#char-<id>
+  SITE_CARD:   # BATCH_9
+    variants: >-
+      tracker.js setupVariants renders div.variant-cards role=radiogroup with one button.variant-card
+      role=radio aria-checked per variant (data-variant = name); the native #variant select stays in the
+      DOM inside a visually hidden wrapper as the payload source; clicking a card sets the select and
+      dispatches change
+    reference: >-
+      div#siteRefStrip under the variant cards shows, with explicit unit labels (M2): "Your average ·
+      whole fleet" (estimate for the selected site+variant, or pending N of 3); "You · <pilot> · per
+      pilot" (estimate.per_pilot entry of the first checked participant, else the main character, or
+      pending); "Corp · <your usual ship here> · per pilot, all variants, 30 days" (ship = own
+      site-times fits[0], the most-run own ship for that site; corp ship_sites row). The fleet line is
+      never placed next to the corp line as a comparison. /api/site-times is cached per site+variant,
+      /api/corp?days=30 once per page load
+  WAVE_TIMING:   # BATCH_9, optional by design
+    rule: >-
+      when the user moves the wave stepper, tracker.js stores {wave, at_seconds} in sessionStorage key
+      wavet_<account>_<run>; with at least one record the running view shows "This wave: Xm Ys" and the
+      completion dialog shows a collapsed "Wave splits" list; with no record neither element exists in
+      the DOM; nothing is sent to the server (DF4)
+  SIDEBAR:   # BATCH_10 (A26, ux-trust-numbers#9: 6 items, Corp dissolved)
+    nav: >-
+      Shell nav = exactly six links, in this order: Tracker ◉ (/), History ◷ (/history), Dashboard ⌂
+      (/dashboard), Statistics ▤ (/statistics), Pilots ♙ (/pilots), Settings ⚙ (/settings). No Corp,
+      Progression or Characters item
+    active: >-
+      one active item per page: Tracker on /; History on /history and /history/corp; Dashboard on
+      /dashboard; Statistics on /statistics; Pilots on /pilots and /pilots/progression; Settings on
+      /settings and /settings/corp-sharing. The Shell takes the page id for the "page-<id>" class
+      (unchanged: tracker, history, corp, dashboard, statistics, characters, progression, settings) and
+      maps it to the nav id; never the other way round (A39)
+    tabs: >-
+      one SectionTabs component renders nav.section-tabs with aria-label "<Section> sections" and
+      aria-current=page on the current tab, as plain links (full page loads, same as the sidebar):
+      History = Ledger /history, Corp compare /history/corp; Pilots = Characters /pilots, Progression
+      /pilots/progression; Settings = Preferences /settings (every card except CorpSharingCard), Corp
+      sharing /settings/corp-sharing (CorpSharingCard alone). Dashboard (Overview only) and Statistics
+      have no tab bar
+    routes: >-
+      BATCH_10 app.py: GET /history/corp renders today's corp_page boot (page corp, days 7 or 30,
+      feature_enabled, version); GET /pilots/progression renders today's progression_page boot with the
+      same keys (page progression, tests/test_ship_tracking.py:1394-1397) from a helper both share; GET
+      /settings/corp-sharing renders the /settings boot. progression_page then answers 302 for every
+      signed-in request (view=characters -> /pilots, else /pilots/progression) and corp_page answers 302
+      to /history/corp. Location is one of the constant paths, plus the literal "?days=7" only when the
+      validated days is 7 (bookmarks and tests/test_ship_ui.py:138 keep the 7-day view); no request
+      value is copied into Location
+    why_paths: >-
+      tabs are separate paths rather than ?tab= on the parent URL because legacy scripts key on
+      location.pathname (A38): a /history?tab=corp page would run the History patchers over the Corp
+      tables. Settings follows the same shape for consistency
+    old_urls: >-
+      for signed-in users /?view=settings -> /settings and /progression?view=characters -> /pilots
+      (BATCH_8); /progression -> /pilots/progression and /corp -> /history/corp (BATCH_10); fragments
+      survive (A30); anonymous requests to every old and new path get the login page (A13)
+    titles: each page keeps its .page-access-title text (CORP, CONNECTED CHARACTERS, RATTING PROGRESSION, SETTINGS, STATISTICS, ...)
+    progression_ports: >-
+      BATCH_10 ProgressionPage renders the first .progression-metrics card label "Recent Bounty ISK/h"
+      and the recommendation panel (#betaRecommendation, same scoring over /api/dashboard recent as
+      beta_features.js:79, hidden when recent is empty), because both legacy behaviours only fire on
+      the /progression path (A38)
+    statistics: Statistics stays its own page at /statistics, unchanged; folding it into Dashboard is DF11
+  CORP_REFERENCE:   # BATCH_4, BATCH_9, BATCH_10
+    rule: >-
+      corp numbers appear only as labelled reference ("Corp · <ship> · per pilot, this site, all
+      variants, 30 days"), next to an own PER-PILOT number (estimate.per_pilot, or in History that
+      run's pilot_bounty for the pilot in that ship), never next to a whole-fleet number as a
+      comparison, never summed or averaged with own numbers (DF6, A36)
+    surfaces: running screen card (BATCH_4), start-form site strip (BATCH_9), completion dialog line p#corpRefLine (BATCH_10), History run breakdown line (BATCH_10, lazy fetch on first open), History Corp compare tab /history/corp = the existing CorpPage comparison tables (BATCH_10)
+  CLEANUP:   # BATCH_11 to BATCH_13; see LEGACY_INVENTORY
+    method: >-
+      per script, Explore confirms the inventory, each behaviour is ported to React/tracker.js/app.py or
+      dropped with a reason logged in C3, the script tag is removed, the file is deleted (git keeps it),
+      and browser-qa shows no console errors on every page
+  CSS:   # BATCH_14
+    step1: >-
+      record the effective stylesheet order in a real browser on every page
+      ([...document.styleSheets].map(s => s.href)) and concatenate every file in exactly that order into
+      static/app.css (same /static/ base, so url() paths resolve the same); react.html loads only
+      app.css; eve_shell.js stops injecting css; batch1_ui.js is deleted
+    step2: remove only selectors whose DOM no longer exists (ids/classes produced by deleted scripts), each removal confirmed by grep over static/ and templates/
+    oracle: >-
+      tools/css_fingerprint.py collects, per page (/, /history, /history/corp, /dashboard, /statistics,
+      /pilots, /pilots/progression, /settings, /settings/corp-sharing, plus tracker start form, running
+      view and completion modal) and per
+      width (375, 1024, 1440), every element's DOM path with computed display, position, margin,
+      padding, border, font, color, background, grid/flex properties, visibility and opacity (no
+      widths/heights, so clock text cannot cause noise); run twice on the pre-change tree to prove a
+      zero self-diff, then the pre/post diff must be empty
+
+LEGACY_DOM_CONTRACT:   # holds until the batch that removes the consumer
+  L1: >-
+    completion modal ".modal-head h2" text == anomaly (beta_features.js:38-47) until BATCH_11
+  L2: >-
+    completion modal keeps #escName #escStatus #gotRare #rareFields #gotRareLoot #rareValue and the
+    ".toggle-row span" / ".mini-toggle span" (site_results.js:23-41) until BATCH_13
+  L3: >-
+    the /bonus request body stays a JSON object; new keys are optional server-side
+    (beta_features.js:81-82, site_results.js:118-130)
+  L4: >-
+    History runs table keeps th "Bonus", tr id runRow<id>, the date as first td (site_results.js:61-96,
+    beta_features.js:64, prod_update_v3.js:11) until BATCH_13; tests/test_history_ledger_ui.py legacy
+    tests stay green until then
+  L5: >-
+    Tracker card label "Bounty ISK/hr" inside ".tracker-stats .card > span" (beta_features.js:54) until BATCH_11
+  L6: >-
+    Dashboard ".metric-card" first span "Avg ISK/h"/"Best ISK/h", ".performance-panel h2" and ".muted",
+    ".mock-recent-row" first span = date (beta_features.js:55-58,69, beta_features_v2.js,
+    site_results.js:132-137) until BATCH_11 / BATCH_13
+  L7: >-
+    ".topbar-right" holding ".esi-stack" with #syncBtn #systemStatus (prod_update_v3.js:9, batch1_ui.js)
+    until BATCH_12 / BATCH_13
+  L8: >-
+    the ".eve-time" clock element with [data-eve-clock] (eve_shell.js, beta_features.js:73)
+
+LEGACY_INVENTORY:   # behaviour -> port target or drop (reason); BATCH_n removes the script
+  beta_features.js (BATCH_11):
+    - applyBetaBrand -> Shell renders ".brand small" "v<version> Beta" and the title suffix; tracker.js renderStats label "Tracked Bounty ISK/h"; DashboardPage literal labels "Ratting ISK/h", "Bounty + ESS only", "Best Ratting ISK/h", "Ratting ISK per Hour" and its muted copy (tests/test_tracker_ui.py:367-369); ProgressionPage "Recent Bounty ISK/h" already ported in BATCH_10 (DESIGN.SIDEBAR.progression_ports)
+    - applyLocalTimes -> one React helper localDateTime(iso) with the zone as title for History dates, ESS rows, escalation rows and Dashboard recent rows (Characters done in BATCH_8)
+    - installDashboardSync (#betaDashboardSync) -> drop, the global sync card covers it
+    - recommendationBox (#betaRecommendation) -> already ported in BATCH_10 as a ProgressionPage panel with the same scoring from /api/dashboard recent (DESIGN.SIDEBAR.progression_ports)
+    - SITE_ESCALATIONS + applyEscalationModalRules -> researcher diffs beta_features.js:8-31 against app.py:56 ESCALATIONS and the wiki; wiki-confirmed entries land in app.py ESCALATIONS; tracker.js renders the server list as-is
+    - installFetchRules -> drop; app.py:1550 already zeroes non-realized escalation values; rewriteRunEscalations is obsolete once ESCALATIONS is right
+    - repairStaleEscalations -> drop (A25, DF8)
+  beta_features_v2.js (BATCH_11):
+    - installSyncCard (#esiSyncCardV2) -> drop, hidden by the global sync card already
+    - dashboardCopy -> DashboardPage literal text (same text as site_results.js:135)
+    - uiPolish body class beta-ui-polish-v2 -> Shell adds the class until BATCH_14 folds those selectors
+    - window.renderEsiStatus fallback -> tracker.js renderEsiStatus is the only owner (grep at execution)
+  prod_update_v3.js (BATCH_12):
+    - >-
+      sync() global sync card -> GlobalActions renders ".global-sync-card" natively on every page with
+      the same classes; on the Tracker it hosts tracker.js #syncBtn/#systemStatus
+    - exportsOff -> drop (hides buttons matching /export/i on /history; the CSV export is a link and must stay visible)
+    - historyTime -> covered by localDateTime (BATCH_11)
+    - chars()/modal() -> already ported in BATCH_8
+    - hist(), progression(), state() -> Explore at execution; port or drop with reason in C3
+    - triggers() -> researcher checks each override against the wiki; confirmed ones move into static/site_data.js, others are dropped (DF9)
+  release_v4.js (BATCH_12):
+    - installHistoryAnalyticsFetch -> next_update_v2.js getHistory requests &analytics=1 itself; grep for any other fetch('/history?days=') consumer
+  site_results.js (BATCH_13):
+    - EVE_INCOME_RULES global -> grep consumers; inline the rule where used
+    - >-
+      enhanceQuickResult -> tracker.js renders "Commander / rare spawn", "Rare drop / loot value" and
+      the #rareName row natively
+    - splitHistoryResults -> HistoryPage renders "Escalation" and "Rare Spawn" columns natively with the same topic5-result markup
+    - sanitizeBonusPayload -> app.py bonus endpoint normalizes (no escalation_name -> status "" and value 0; no rare type -> name "" and value 0)
+    - updateDashboardCopy -> DashboardPage literal text
+  batch1_ui.js (BATCH_13 status text, BATCH_14 file):
+    - normalizeTrackerStatus -> tracker.js renderEsiStatus writes "Synced Xm ago" / "ESI sync issue" / "ESI not configured" / "Not synced yet"
+    - keep-batch1-css-last -> obsolete once all CSS is one file (BATCH_14)
+  eve_shell.js (BATCH_12 scripts, BATCH_14 css):
+    - keeps the EVE clock and loading next_update_v2.js; drops release_v4/prod_update_v3 loading (BATCH_12) and every addCss (BATCH_14)
+
+batches:
+  BATCH_1:
+    title: estimate backend + bounty_state (P1)
+    files: [app.py, NEW:tests/test_trust_estimate.py]
+    edits:
+      - app.py:32 add ESTIMATE_MIN_RUNS = 3
+      - app.py after 771 add pure site_bounty_estimate per DESIGN.ESTIMATE
+      - app.py:1581-1589 api_site_times adds estimate
+      - app.py:1507-1516 prepare-completion adds estimate (user-scoped query)
+      - app.py:1148-1160 enrich adds bounty_state
+    TESTS_UPDATED: none (additive keys only)
+    acceptance: >-
+      3 confirmed own runs of the site+variant in 90 days give estimate.ready true with exact avg_bounty,
+      median_bounty, avg_isk_hr, median_seconds; 2 runs give ready false with every number null; pending,
+      zero-bounty, other-variant, other-site, older-than-90-day and other-user runs never count;
+      prepare-completion returns the same estimate; bounty_state is confirmed iff esi_synced_at;
+      per_pilot gives a solo pilot's combined_bounty and a fleet pilot's bounty_split_json share, skips
+      a split-less multi-pilot run for that pilot, and is ready only at 3 runs of that pilot; no
+      per_pilot entry names a character outside the user's own run rows; anonymous /api/site-times
+      stays 401; all existing site-times tests pass unchanged
+    depends_on: []
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "DESIGN.ESTIMATE + bounty_state in NEW tests/test_trust_estimate.py (reuse the isolated/api_client/authenticate pattern of tests/test_ship_tracking.py, sqlite + postgres params); confirm RED"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after qa-tester, FOCUS: "new runs queries stay user-scoped (runs.user_id), no cross-user rows in estimate; per_pilot character ids only from own run rows"}
+      code-reviewer: {WHEN: after qa-tester}
+
+  BATCH_2:
+    title: completion dialog estimate + app-wide trust badge (P1-A)
+    files: [static/tracker.js, static/react/main.tsx, static/react/app.js, templates/react.html, app.py, NEW:static/trust_numbers.css, NEW:tests/test_trust_ui.py]
+    edits:
+      - tracker.js completeRun passes j.estimate; showQuickResult summary, p#estimateNote, cancel note and button labels per DESIGN.COMPLETION_DIALOG (h2 and all field ids kept, L1/L2)
+      - tracker.js trustBadge helper; renderRecent shows bounty + badge from bounty_state; "Today's Bounty" card subtitle per DESIGN.BADGE.surfaces (m2; label span untouched, L5)
+      - main.tsx TrustBadge; History runs Bounty cell, History session rows and Dashboard .mock-recent-row badges (L4/L6 kept)
+      - app.py session_performance rows and /history session dicts add pending_runs; dashboard_payload stats adds today_pending_runs (A37)
+      - NEW static/trust_numbers.css linked in react.html after stats_wave.css (?v=trust-1); CACHE_BUST app.js -trust1, tracker-next-6
+    TESTS_UPDATED: none expected (ids kept; no test asserts "Cancel Completion", "Save & Next Site" or "Pending ESI sync" text)
+    acceptance: >-
+      with 0 confirmed runs the dialog shows pending badges, no ISK number and "(0 of 3)"; with 3 seeded
+      confirmed runs it shows "~<avg>" + pending and "~<avg/duration*3600>/h" + est. and the N=3 note;
+      "Back to run" resumes the timer, "Save and next site" saves; recent cards and History rows flip
+      from pending to confirmed when esi_synced_at is set; pending_runs counts match the seed; the
+      Today's Bounty subtitle shows N = today's pending runs of the seed and is absent when N = 0
+    depends_on: [BATCH_1]
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "pending_runs on session_performance rows and /history sessions, stats.today_pending_runs (extend NEW tests/test_trust_estimate.py)"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after qa-tester, FOCUS: "pending_runs computed from the user-scoped run rows those functions already load; no new unscoped query"}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "VERIFY against DESIGN.COMPLETION_DIALOG + DESIGN.BADGE (approved mockup)"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "BROWSER_QA_BOOT; start Rock Haven, complete, read dialog, Back to run, complete again, Save and next site; repeat on Angel Hub (below minimum); check recent cards, History and Dashboard badges; console clean"}
+
+  BATCH_3:
+    title: totals breakdown popovers + History session total_with_ess (P1-F)
+    files: [static/react/main.tsx, static/react/app.js, templates/react.html, app.py, NEW:static/trust_numbers.css, NEW:tests/test_trust_ui.py, tests/test_income_regressions.py]
+    edits:
+      - main.tsx Breakdown component per DESIGN.BREAKDOWN (incl. sum_rule data-isk) on Dashboard Total ISK card, compact-stat, .mock-recent-row, History session Total, History run Bounty cell
+      - >-
+        app.py:2064 History session dict keeps d["total"] exactly as today (no ESS, A12/A34) and adds
+        d["ess"] (sum of that session's assigned ess rows from app.py:2054) and
+        d["total_with_ess"] = d["total"] + d["ess"]; the React History Total cell and its Breakdown show
+        total_with_ess
+      - trust_numbers.css breakdown styles; CACHE_BUST app.js -trust2, trust_numbers.css ?v=trust-2
+    TESTS_UPDATED: >-
+      tests/test_income_regressions.py gains an ESS case: perf.total_isk == sum of History session
+      total_with_ess (sessions with runs only, A35); the existing no-ESS assertions on "total" stay unchanged
+    acceptance: >-
+      every listed surface opens a breakdown by hover, focus, tap and Enter, closes on Escape and outside
+      click; per DESIGN.BREAKDOWN.sum_rule the data-isk part values sum exactly to the total's data-isk
+      and the shown figures differ by at most one last-digit unit; a session with assigned ESS shows the
+      same total on History (total_with_ess) and Dashboard (total_isk); History "total" is unchanged
+      for every seeded session; NO DOUBLE COUNT: with a seed (dated within the last 2 days, every
+      session having at least one run) of one assigned and one unassigned ESS event, the Dashboard
+      #totalIskPanel 7-day total equals session_performance(7).total_isk + the unassigned ESS amount
+      (backend check in NEW tests/test_trust_estimate.py from the /history boot data, and a UI check of
+      #totalIskValue in NEW tests/test_trust_ui.py). Exception, m4/A35: a run-less (for example
+      ESS-only) session has a History row and counts in the panel but has no Dashboard row, so it is
+      left out of this equality and covered by its own History-row test; legacy relabels and local
+      times still apply (L6)
+    depends_on: [BATCH_2]
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "History session total unchanged + ess + total_with_ess == session_performance total_isk for the same session; panel no-double-count equality; run-less session exception"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after qa-tester, FOCUS: "History ESS sum uses the user-scoped ess rows already loaded at app.py:2054; no cross-user rows"}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "VERIFY DESIGN.BREAKDOWN incl. keyboard and touch"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "Dashboard and History: open every breakdown with mouse, keyboard and a 375px touch viewport; sums match; console clean"}
+
+  BATCH_4:
+    title: running screen pace, progress and reference cards (P2)
+    files: [static/tracker.js, static/react/main.tsx, static/react/app.js, NEW:static/trust_numbers.css, templates/react.html, NEW:tests/test_trust_ui.py]
+    edits:
+      - 'tracker.js runningView adds section#paceBox (pace, #finishProgress, three cards) per DESIGN.RUNNING_SCREEN'
+      - tracker.js renderRefTimes feeds paceBox from refCache (no new fetch); timer tick updates progress and minutes-ago
+      - trust_numbers.css pace styles; CACHE_BUST tracker-next-7, app.js -trust3, trust_numbers.css ?v=trust-3
+    TESTS_UPDATED: none (#refTimeBox lines kept verbatim, tests/test_stats_wave_ui.py:316,353-354)
+    acceptance: >-
+      with 4 confirmed Rock Haven runs the running view shows "~X/h" + est. labelled whole fleet, equal
+      to estimate.avg_isk_hr; a progress bar whose marker sits at estimate.median_seconds with the
+      "your confirmed runs, this variant" label (with too few runs: at overall.median_seconds with the
+      st.scope label), turning over-time past it; a "Your average · whole fleet" card; a same-ship card
+      whose own row is the reference pilot's per_pilot figure labelled per pilot and whose corp row comes
+      from mocked ship_sites labelled per pilot; for a 2-pilot seed run with a bounty split the own row
+      shows that pilot's share, not the fleet total; "ESI last sync N min ago"; with too few runs it shows
+      pending and "you have N"; with no corp data "No corp data for this ship"; wave stepper unused still
+      works
+    depends_on: [BATCH_2]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "VERIFY against DESIGN.RUNNING_SCREEN (approved mockup)"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "start Rock Haven and Angel Hub, watch pace/progress for 2 minutes, pause/resume, check 375px and 1440px; console clean"}
+
+  BATCH_5:
+    title: per-site loot and salvage backend (P3)
+    files: [app.py, NEW:tests/test_run_loot.py, tests/test_history_ledger.py, tests/test_corp_sharing.py, tests/test_income_regressions.py]
+    edits:
+      - app.py:219-220 ensure_col runs loot_value / salvage_value
+      - app.py:1544-1573 bonus endpoint present-key update per DESIGN.RUN_LOOT
+      - app.py enrich, session_performance, /history sessions and buckets, dashboard_payload session per DESIGN.RUN_LOOT.totals
+      - app.py:2087-2114 CSV columns and total
+    TESTS_UPDATED: tests/test_history_ledger.py:702 exact CSV header (+2 columns) and row-shape tests; tests/test_corp_sharing.py adds a per-run loot privacy test; tests/test_income_regressions.py adds a per-run loot case
+    acceptance: >-
+      a body without loot keys leaves stored values untouched (replays the beta_features.js repair body);
+      negative values clamp to 0; run, session, Dashboard, History chart and CSV totals include per-run
+      loot once (session loot + run loot, never twice); a corp mate's /api/corp never contains the
+      seeded loot value; migration is idempotent on sqlite and postgres
+    depends_on: [BATCH_3]
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "DESIGN.RUN_LOOT write/totals/privacy in NEW tests/test_run_loot.py + tests/test_corp_sharing.py; confirm RED"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after qa-tester, FOCUS: "db migration, write endpoint input handling, corp whitelist unchanged"}
+      code-reviewer: {WHEN: after qa-tester}
+
+  BATCH_6:
+    title: per-site loot and salvage UI (P3)
+    files: [static/tracker.js, static/react/main.tsx, static/react/app.js, templates/react.html, NEW:static/trust_numbers.css, NEW:tests/test_trust_ui.py, tests/test_tracker_ui.py]
+    edits:
+      - tracker.js showQuickResult adds details#runLootRow; finishResult sends only filled keys
+      - tracker.js showEndSession adds the already-entered hint from DATA.session
+      - 'main.tsx RunEditModal adds #hLoot/#hSalvage; Breakdown splits loot/salvage into per site and session'
+      - CACHE_BUST tracker-next-8, app.js -trust4, trust_numbers.css ?v=trust-4
+    TESTS_UPDATED: tests/test_tracker_ui.py session flow (lines 318-336) only if the End Session hint shifts a locator
+    acceptance: >-
+      the loot row starts collapsed; leaving it empty saves no loot keys; 5M loot + 2M salvage at
+      completion show in History run breakdown, session total and Dashboard total exactly once; editing
+      #hLoot to 0 clears it; End Session shows the per-site sums
+    depends_on: [BATCH_5]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "VERIFY against DESIGN.COMPLETION_DIALOG loot row (approved mockup)"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "complete a site with and without loot, end session, check History and Dashboard totals and breakdowns; console clean"}
+
+  BATCH_7:
+    title: tracker wording + run same as last time (P4)
+    files: [static/tracker.js, static/react/main.tsx, static/react/app.js, NEW:static/trust_numbers.css, templates/react.html, tests/test_tracker_ui.py, NEW:tests/test_trust_ui.py]
+    edits:
+      - tracker.js button labels and discard confirm per DESIGN.WORDING
+      - 'tracker.js startForm adds #repeatLastBtn per DESIGN.REPEAT_LAST'
+      - CACHE_BUST tracker-next-9 (main.tsx), app.js -trust5
+    TESTS_UPDATED: >-
+      tests/test_tracker_ui.py:54,197 "Start Site" -> #startBtn text "▶ Start"; :110,115 "Resume
+      Timer"/"Pause Timer" -> "▶ Resume"/"⏸ Pause"; :307-315 (below the KNOWN_FAILURES FAILPOINT, so
+      never run) move per MOVED_ASSERTIONS M-C into NEW tests/test_trust_ui.py::test_unconfigured_esi_start_label
+      with "▶ Start" in place of "Start Site"
+    acceptance: >-
+      no visible "Delete Test", "Start Site", "Pause Timer" or "Complete Site" text remains in tracker.js
+      output; Discard asks the new confirm and removes the run; after one run, reload shows "Run same as
+      last time" with the right summary and one click starts the same site, variant and pilots; it is
+      hidden on a fresh account. Oracles: tests/test_tracker_ui.py:54,110,115,197 and the passing
+      test_trust_ui.py::test_unconfigured_esi_start_label (M-C), never the KNOWN_FAILURES test
+    depends_on: [BATCH_2]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "generic checklist + DESIGN.WORDING"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "start, pause, resume, discard; run one site, reload, use Run same as last time; console clean"}
+
+  BATCH_8:
+    title: real routes /settings and /pilots (Characters) + redirects (P4)
+    files: [app.py, static/react/main.tsx, static/react/app.js, templates/react.html, NEW:tests/test_routes_nav.py, tests/test_accounts.py, tests/test_prod_v3.py, tests/test_release_v4.py, tests/test_stats_wave_ui.py, tests/test_corp_ui.py, tests/test_tracker_ui.py, tests/test_ship_ui.py, tests/test_history_ledger_ui.py]
+    edits:
+      - app.py GET /settings, GET /pilots, characters helper factored out of progression_page, 302 redirects per DESIGN.ROUTES
+      - main.tsx router (/settings, /pilots), QueueModal, local snapshot time, Settings "Beta" version, Manage and View Details links, nav entries per DESIGN.ROUTES.nav_interim
+      - all 7 base_url helpers use urllib.parse.urlsplit (scheme + netloc)
+      - CACHE_BUST app.js -trust6
+    TESTS_UPDATED: >-
+      tests/test_accounts.py:108 walk adds /settings and /pilots, anonymous login-page checks for both,
+      302 Location checks for the two old URLs; tests/test_prod_v3.py:33-38 shell loop moves per
+      MOVED_ASSERTIONS M-A into NEW tests/test_routes_nav.py::test_shell_on_every_page (the eight pages
+      of M-A plus the two old URLs), and tests/test_tracker_ui.py:300-305 per M-B into
+      test_routes_nav.py::test_global_sync_status_on_dashboard; tests/test_prod_v3.py:41 (a passing test)
+      still starts at /progression?view=characters to prove the redirect + modal;
+      tests/test_release_v4.py:135 -> /pilots; tests/test_stats_wave_ui.py (the two /?view=settings gotos)
+      and tests/test_corp_ui.py:32 -> /settings
+    acceptance: >-
+      signed-in /?view=settings and /progression?view=characters answer 302 to /settings and /pilots;
+      anonymous requests to all four get the login page without __BOOTSTRAP__; View Details opens the
+      React training-queue modal; Remove Character works on /pilots; no route leaks another user's
+      data (test_accounts walk); oracles test_routes_nav.py::test_shell_on_every_page and
+      ::test_global_sync_status_on_dashboard pass (M-A, M-B), never the KNOWN_FAILURES tests
+    depends_on: []
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after qa-tester, FOCUS: "new routes behind the auth middleware, constant redirect targets, boot payload user-scoped"}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "generic checklist"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "open old and new URLs, bookmark-style /progression?view=characters#char-90000001 lands on /pilots#char-90000001, View Details modal, Settings cards; console clean"}
+
+  BATCH_9:
+    title: variant site card, start-form reference strip, optional wave timing (P4)
+    files: [static/tracker.js, static/react/main.tsx, static/react/app.js, NEW:static/trust_numbers.css, templates/react.html, tests/test_tracker_ui.py, tests/test_stats_wave_ui.py, NEW:tests/test_trust_ui.py]
+    edits:
+      - 'tracker.js setupVariants renders variant cards per DESIGN.SITE_CARD (native #variant kept, visually hidden)'
+      - tracker.js startForm adds div#siteRefStrip with cached fetches
+      - tracker.js wave stepper records splits and shows them only when used, per DESIGN.WAVE_TIMING
+      - CACHE_BUST tracker-next-10, app.js -trust7, trust_numbers.css ?v=trust-5
+    TESTS_UPDATED: >-
+      tests/test_tracker_ui.py:77 and tests/test_stats_wave_ui.py:293 select_option("#variant") -> click
+      the variant card (to_have_value checks on #variant unchanged)
+    acceptance: >-
+      variant cards are keyboard operable (arrow keys, aria-checked) and set #variant; the remembered
+      variant is preselected; the reference strip shows the whole-fleet own estimate or pending, the
+      per-pilot own line and the per-pilot corp usual-ship line, each with its unit label (M2), and the
+      fleet line is never the comparison partner of the corp line; at most one /api/corp request per
+      page load; a run whose stepper is never touched has no
+      wave-split element anywhere; using the stepper shows splits in the running view and dialog
+    depends_on: [BATCH_7]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "generic checklist + DESIGN.SITE_CARD keyboard/ARIA"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "pick sites and variants by mouse and keyboard at 375 and 1440px, start a run without and with the wave stepper, complete; console clean"}
+
+  BATCH_10:
+    title: 6-item sidebar with Corp dissolved, section tabs, corp reference in dialog and History (P5)
+    files: [app.py, static/react/main.tsx, static/react/app.js, static/tracker.js, templates/react.html, NEW:static/trust_numbers.css, NEW:tests/test_routes_nav.py, tests/test_accounts.py, tests/test_ship_tracking.py, tests/test_tracker_api.py, tests/test_corp_ui.py, tests/test_stats_wave_ui.py]
+    edits:
+      - app.py GET /history/corp, /pilots/progression, /settings/corp-sharing; progression_page and corp_page answer 302 per DESIGN.SIDEBAR.routes (progression boot built by one helper both routes share)
+      - main.tsx Shell nav (six links) and page-id to nav-id mapping per DESIGN.SIDEBAR.nav and .active; the page-<id> class keeps today's values (A39)
+      - main.tsx SectionTabs on History (Ledger, Corp compare), Pilots (Characters, Progression) and Settings (Preferences, Corp sharing); router maps /history/corp to CorpPage, /pilots/progression to ProgressionPage, /settings/corp-sharing to SettingsPage showing CorpSharingCard alone
+      - main.tsx ProgressionPage ports the two /progression-only beta_features.js behaviours per DESIGN.SIDEBAR.progression_ports (no legacy file is edited)
+      - >-
+        m3: main.tsx Corp page - all three /?view=settings links (the two "Open Settings" buttons in the
+        unverified and no-player-corp status rows, and the "Open Settings" link in the no-activity empty
+        state) -> /settings/corp-sharing (text kept, so tests/test_corp_ui.py:296,331 still match)
+      - tracker.js completion dialog p#corpRefLine; main.tsx History run breakdown corp line (lazy fetch); both per CORP_REFERENCE.rule (per pilot, M2)
+      - CACHE_BUST app.js -trust8, tracker-next-11, trust_numbers.css ?v=trust-6
+    TESTS_UPDATED: >-
+      NEW tests/test_routes_nav.py::test_shell_on_every_page (M-A) adds /history/corp,
+      /pilots/progression and /settings/corp-sharing and asserts on every page exactly 6 .side-nav links
+      with the texts and hrefs of DESIGN.SIDEBAR.nav in order and the one active item of
+      DESIGN.SIDEBAR.active; new ::test_old_urls_land_on_new_homes (Playwright, follows redirects:
+      /corp?days=7 -> /history/corp?days=7, /progression?days=7 -> /pilots/progression?days=7,
+      /progression?view=characters#char-90000001 -> /pilots#char-90000001, /?view=settings -> /settings);
+      new ::test_section_tabs (labels, hrefs and aria-current per DESIGN.SIDEBAR.tabs; no
+      nav.section-tabs on /dashboard and /statistics); new ::test_progression_ports (label "Recent Bounty
+      ISK/h"; #betaRecommendation shown with seeded recent runs, absent with none).
+      tests/test_accounts.py:108 walk adds /history/corp, /pilots/progression, /settings/corp-sharing,
+      with 302 Location checks (follow_redirects=False, A40) for /progression, /progression?days=7,
+      /corp and /corp?days=7 and anonymous login-page checks for the three new paths (the :164 anonymous
+      /corp check stays as is). tests/test_ship_tracking.py:1394 and tests/test_tracker_api.py:223,236
+      GET /pilots/progression instead of /progression (non-following clients, A40; asserted boot keys
+      unchanged). tests/test_corp_ui.py:278-282 renamed test_corp_compare_tab_replaces_nav_item: no Corp
+      item in .side-nav on every page, and the History tab bar on /history and /history/corp has "Corp
+      compare" with href /history/corp; tests/test_corp_ui.py:252 goto_corp -> /history/corp.
+      tests/test_corp_ui.py:32 goto_settings and tests/test_stats_wave_ui.py:227,242 -> /settings/corp-sharing
+      (the corp sharing card moves to that tab). tests/test_stats_wave_ui.py:73-78 stays unchanged and is
+      an oracle (Statistics keeps its own nav item, active, href /statistics, title STATISTICS).
+      Playwright tests that start at old URLs (tests/test_release_v4.py:107, tests/test_ship_ui.py:138,144,156,
+      tests/test_prod_v3.py:42) stay unchanged and pass through the redirects
+    acceptance: >-
+      on every page .side-nav has exactly 6 links, Tracker, History, Dashboard, Statistics, Pilots,
+      Settings in this order, with the one active item of DESIGN.SIDEBAR.active (oracle
+      test_routes_nav.py, M-A); History, Pilots and Settings pages show their tab bar with the right
+      aria-current and Dashboard and Statistics show none; signed-in /progression and /corp answer 302
+      to /pilots/progression and /history/corp (days=7 kept, no request value copied into Location) and
+      anonymous requests to every old and new path get the login page without __BOOTSTRAP__; the moved
+      pages keep their page-<id> class and look as before (A39); the Progression tab shows "Recent Bounty
+      ISK/h" and the recommendation panel; main.tsx has no href "/corp", "/progression" or
+      "/?view=settings" left; the dialog and History corp lines are labelled per-pilot reference values
+      next to a per-pilot own value and never change own numbers; History issues at most one /api/corp
+      request and none until a breakdown opens
+    depends_on: [BATCH_8, BATCH_3]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after qa-tester, FOCUS: "new tab routes behind the auth middleware, constant redirect targets with only a literal ?days=7, boot payloads user-scoped; History and dialog now show cross-user corp aggregates: aggregates only, consent rules of /api/corp unchanged"}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "generic checklist + DESIGN.SIDEBAR; also the visual pass owed by stats-corp-wave-enhancements#6"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "walk all 6 sidebar items and every tab at 375/1024/1440px; bookmarks /corp?days=7, /progression?days=7, /progression?view=characters#char-90000001, /?view=settings; Progression recommendation panel; corp lines with mocked corp data; console clean"}
+
+  BATCH_11:
+    title: retire beta_features.js and beta_features_v2.js (P6 cleanup 1)
+    files: [static/beta_features.js, static/beta_features_v2.js, templates/react.html, static/react/main.tsx, static/react/app.js, static/tracker.js, app.py, tests/test_tracker_ui.py, tests/test_history_ledger_ui.py]
+    edits:
+      - port or drop every beta_features* item of LEGACY_INVENTORY (researcher result folded into app.py ESCALATIONS if the wiki confirms a difference)
+      - remove both script tags from react.html and delete both files (their CSS stays until BATCH_14)
+      - CACHE_BUST app.js -trust9, tracker-next-12
+    TESTS_UPDATED: tests that read relabelled text keep passing because React now renders that text; tests/test_history_ledger_ui.py legacy-sink assertions only where the sink existed for beta_features.js
+    acceptance: >-
+      no beta_features reference left in templates/ or static/*.js; tests/test_tracker_ui.py:367-369 pass
+      unchanged; the applyEscalationModalRules console TypeError (history-ledger-ux#5) is gone; local
+      times, brand "Beta", recommendation panel and escalation lists look as before on every page
+    depends_on: [BATCH_10]
+    SUBAGENTS:
+      researcher: {WHEN: before implementation, TARGET: "beta_features.js:8-31 SITE_ESCALATIONS vs app.py:56 ESCALATIONS vs wiki.eveuniversity.org; report differences with sources"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "generic checklist, before/after comparison per page"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "every page and the full tracker flow, zero console errors, dates in local time"}
+
+  BATCH_12:
+    title: retire prod_update_v3.js and release_v4.js (P6 cleanup 2)
+    files: [static/prod_update_v3.js, static/release_v4.js, static/eve_shell.js, static/next_update_v2.js, static/site_data.js, static/react/main.tsx, static/react/app.js, templates/react.html, tests/test_prod_v3.py, tests/test_release_v4.py]
+    edits:
+      - port or drop every prod_update_v3/release_v4 item of LEGACY_INVENTORY (global sync card native in GlobalActions)
+      - next_update_v2.js getHistory adds &analytics=1; eve_shell.js stops loading the two scripts (CSS injection stays until BATCH_14)
+      - static/site_data.js gets only wiki-confirmed trigger overrides
+      - delete both files; CACHE_BUST app.js -trust10, eve_shell.js and next_update_v2.js tokens
+    TESTS_UPDATED: tests/test_prod_v3.py and tests/test_release_v4.py only where they named the legacy mechanism rather than the visible result
+    acceptance: >-
+      .global-sync-card and .global-sync-status render on every page (oracles: passing
+      tests/test_routes_nav.py::test_shell_on_every_page and ::test_global_sync_status_on_dashboard, M-A
+      and M-B; tests/test_prod_v3.py:41-47 queue modal; never the KNOWN_FAILURES tests); the Dashboard
+      total panel shows the same numbers as before (BATCH_3 no-double-count tests stay green); History CSV link
+      visible; Angel Hub, Hidden Hub and Haven wave triggers match the wiki; no reference to either file
+      remains
+    depends_on: [BATCH_11]
+    SUBAGENTS:
+      researcher: {WHEN: before implementation, TARGET: "prod_update_v3.js:16 trigger overrides vs wiki.eveuniversity.org per wave; confirmed/unconfirmed list with sources"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "generic checklist, before/after per page"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "sync card on every page (do not click Sync ESI), Dashboard total panel 7/30 days, helper triggers; zero console errors"}
+
+  BATCH_13:
+    title: retire site_results.js, move batch1 status text (P6 cleanup 3)
+    files: [static/site_results.js, static/batch1_ui.js, static/tracker.js, static/react/main.tsx, static/react/app.js, app.py, templates/react.html, NEW:tests/test_bonus_normalization.py, tests/test_history_ledger_ui.py, tests/test_tracker_ui.py]
+    edits:
+      - port every site_results.js item of LEGACY_INVENTORY (History Escalation + Rare Spawn columns native, completion rare fields native)
+      - app.py bonus endpoint normalization per LEGACY_INVENTORY (TDD)
+      - 'tracker.js renderEsiStatus owns the #systemStatus text; batch1_ui.js keeps only its CSS-order code'
+      - remove the site_results.js tag, delete the file; CACHE_BUST app.js -trust11, tracker-next-13, batch1_ui.js token
+    TESTS_UPDATED: tests/test_history_ledger_ui.py legacy DOM contract tests (L1-L6 of that plan) rewritten to the native columns, same visible headers and cell texts
+    acceptance: >-
+      History shows Escalation and Rare Spawn columns with the same texts ("123.46m ISK" etc.,
+      tests/test_tracker_ui.py:215,237) without any script patching; a bonus body with empty
+      escalation_name stores status "" and value 0; #systemStatus texts unchanged (oracles include the
+      passing test_trust_ui.py::test_unconfigured_esi_start_label, M-C); no site_results
+      reference remains
+    depends_on: [BATCH_12]
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "bonus normalization rules in NEW tests/test_bonus_normalization.py; confirm RED"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after qa-tester, FOCUS: "bonus endpoint input normalization (db write)"}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "generic checklist, History table before/after"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "complete sites with escalation and rare spawn, check History columns and edit modal, tracker status text; zero console errors"}
+
+  BATCH_14:
+    title: consolidate CSS into one stylesheet (P6 cleanup 4)
+    files: [NEW:static/app.css, NEW:tools/css_fingerprint.py, templates/react.html, static/eve_shell.js, static/batch1_ui.js, static/style.css, static/v10.css, static/v10_compat.css, static/v10_hd.css, static/beta_features.css, static/beta_features_v2.css, static/batch1_ui.css, static/tracker_next.css, static/next_update.css, static/next_update_v2.css, static/prod_update_v3.css, static/release_v4.css, static/corp_sharing.css, static/history_ledger.css, static/stats_wave.css, NEW:static/trust_numbers.css, static/react/main.tsx, static/react/app.js]
+    edits:
+      - NEW tools/css_fingerprint.py per DESIGN.CSS.oracle; capture the baseline and prove a zero self-diff first
+      - DESIGN.CSS.step1 concatenation into static/app.css in the recorded order; react.html loads only app.css (also removes the literal "\n" on react.html:13)
+      - eve_shell.js drops addCss; delete batch1_ui.js and its tag; main.tsx drops the beta-ui-polish-v2 class only if step2 folded those selectors
+      - DESIGN.CSS.step2 dead-selector removal, fingerprint after each removal group
+      - delete the merged source css files; CACHE_BUST app.css ?v=app-1, app.js -trust12
+    TESTS_UPDATED: none (any test naming a css file path is updated to app.css)
+    acceptance: >-
+      the fingerprint diff before vs after is empty for every page, state and width; react.html links one
+      stylesheet; no script injects css; full suite green per TEST_PASS_RULE
+    depends_on: [BATCH_13]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "generic checklist, before/after screenshots per page"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "every page at 375/1024/1440px plus tracker states; compare with the BATCH_13 state; zero console errors"}
+
+  BATCH_15:
+    title: OPTIONAL Statistics page responsive layout (P6 cleanup 5, last)
+    files: [NEW:static/app.css, static/react/main.tsx, static/react/app.js, templates/react.html, tests/test_stats_wave_ui.py]
+    gate: optional; run only if the user still wants it after BATCH_14
+    edits:
+      - app.css Fit-by-Site stacked-card layout under 760px using the existing td data-label attributes; desktop table fits without a horizontal scroller
+      - 7d/30d period buttons wrap inside the viewport
+      - CACHE_BUST app.css ?v=app-2, app.js -trust13 if main.tsx changed
+    TESTS_UPDATED: tests/test_stats_wave_ui.py adds overflow tests at 375, 1024 and 1440px
+    acceptance: >-
+      on /statistics at 375, 1024 and 1440px document scrollWidth <= innerWidth, no element in
+      .fit-site-section scrolls horizontally (no slider), and both period buttons are fully in the viewport
+    depends_on: [BATCH_14]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "generic checklist, mobile and desktop"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "/statistics at 375/768/1024/1440px with own and corp rows; no horizontal slider anywhere"}
+
+PRIORITY:
+  ranked:
+    - "1 BATCH_1 - P1 trust numbers: estimate backend + bounty_state"
+    - "2 BATCH_2 - P1 trust numbers A: completion dialog estimate + app-wide badge"
+    - "3 BATCH_3 - P1 trust numbers F: totals breakdown"
+    - "4 BATCH_4 - P2 B: running screen pace and references"
+    - "5 BATCH_5 - P3 D: per-site loot/salvage backend"
+    - "6 BATCH_6 - P3 D: per-site loot/salvage UI"
+    - "7 BATCH_7 - P4 polish: wording + run same as last time"
+    - "8 BATCH_8 - P4 polish: real routes for Settings and Characters (/settings, /pilots)"
+    - "9 BATCH_9 - P4 polish: site card + optional wave timing"
+    - "10 BATCH_10 - P5 sidebar regroup: 6 items, Corp dissolved"
+    - "11 BATCH_11 - P6 cleanup: beta_features scripts"
+    - "12 BATCH_12 - P6 cleanup: prod_update_v3 + release_v4"
+    - "13 BATCH_13 - P6 cleanup: site_results + batch1 status"
+    - "14 BATCH_14 - P6 cleanup: CSS consolidation"
+    - "15 BATCH_15 - P6 optional, last: Statistics responsive CSS"
+  note: order follows the user's ranking (INTERVIEW Q5); BATCH_8 has no dependency but stays at rank 8
+
+checklist:
+  - '- [x] BATCH_1: ESTIMATE_BACKEND'
+  - '- [x] BATCH_2: COMPLETION_DIALOG_AND_BADGE'
+  - '- [x] BATCH_3: TOTALS_BREAKDOWN'
+  - '- [x] BATCH_4: RUNNING_SCREEN_PACE'
+  - '- [x] BATCH_5: RUN_LOOT_BACKEND'
+  - '- [x] BATCH_6: RUN_LOOT_UI'
+  - '- [x] BATCH_7: WORDING_AND_REPEAT_LAST'
+  - '- [x] BATCH_8: SETTINGS_PILOTS_ROUTES'
+  - '- [x] BATCH_9: SITE_CARD_AND_WAVE_TIMING'
+  - '- [x] BATCH_10: SIDEBAR_REGROUP'
+  - '- [x] BATCH_11: RETIRE_BETA_FEATURES'
+  - '- [x] BATCH_12: RETIRE_PROD_UPDATE_RELEASE_V4'
+  - '- [x] BATCH_13: RETIRE_SITE_RESULTS'
+  - '- [x] BATCH_14: CSS_CONSOLIDATION'
+  - '- [x] BATCH_15: OPTIONAL_STATISTICS_RESPONSIVE'
+
+RISKS:
+  R1: legacy MutationObserver scripts rewrite DOM the new UI creates -> LEGACY_DOM_CONTRACT holds until the removing batch; browser-qa checks console errors and relabels on every user-facing batch
+  R2: loot counted twice (End Session value + per-site value) -> two separate inputs summed once, End Session hint shows per-site sums, BATCH_5 test asserts single counting
+  R3: an estimate from few or skewed runs misleads -> 3-run minimum, confirmed and non-zero runs only, exact variant, 90 days, est. badge plus N in the note; numbers null server-side below the minimum
+  R4: a variant renamed in site data starts a new pool -> shows pending until 3 new runs; accepted, the note says N of 3
+  R5: route and sidebar changes break bookmarks or tests -> a 302 for every old URL (days=7 and fragments kept), TESTS_UPDATED lists incl. the non-following API test clients (A40), urlsplit base_url, test_routes_nav.py::test_old_urls_land_on_new_homes
+  R6: removing a legacy script loses an undocumented behaviour -> LEGACY_INVENTORY + Explore pass + grep tests for markers + before/after browser-qa per page
+  R7: CSS consolidation changes the cascade -> effective order recorded in a browser, concatenation first, fingerprint diff must be empty, self-diff proven zero
+  R8: more /api/corp calls trigger ESI affiliation lookups -> one request per page load, History only after a breakdown opens
+  R9: >-
+    known baseline failures hide a regression -> TEST_PASS_RULE allows only the 3 known node ids and
+    requires a solo rerun when such a test is edited; assertions below a known failure's FAILPOINT
+    never run, so the ones batches rely on move into passing tests (MOVED_ASSERTIONS, A33) and no
+    batch cites a KNOWN_FAILURES test as its oracle
+  R10: sqlite vs postgres column types -> ensure_col with the REAL replacement used at app.py:220; tests run both params
+  R11: per-run loot leaks to corp mates -> whitelist untouched + privacy test in tests/test_corp_sharing.py; security-reviewer on BATCH_5 and BATCH_10
+  R12: committed app.js drifts from main.tsx -> TEST_CMD always rebuilds; CACHE_BUST on every main.tsx change
+  R13: >-
+    the History session Total cell now shows total_with_ess, so the user sees a higher History total
+    than before -> intended alignment with Dashboard (A12); the stored/served "total" key stays
+    ESS-free so the frozen Dashboard Total ISK panel (A34) never double counts, pinned by the BATCH_3
+    no-double-count test; run-less sessions are the known exception (A35); browser-qa notes it; main
+    tells the user when presenting the plan
+  R16: >-
+    unit mismatch (whole-fleet own numbers vs per-pilot corp numbers, A36) makes the comparison
+    misleading -> estimate.per_pilot uses the corp rule pilot_bounty; every own/corp pair is per pilot
+    and every figure carries a "whole fleet" or "per pilot" label (DESIGN.RUNNING_SCREEN, SITE_CARD,
+    CORP_REFERENCE); BATCH_4 tests a split 2-pilot run
+  R15: 'hidden #variant breaks select_option in tests -> tests switch to clicking the card (BATCH_9 TESTS_UPDATED)'
+  R17: >-
+    moving Progression and Corp to new paths silently drops or misplaces legacy page-patching keyed on
+    location.pathname (A38) -> tabs are separate paths, so no History patcher runs on /history/corp;
+    the two /progression-only behaviours are ported in BATCH_10 with a test; browser-qa checks every
+    tab for console errors and before/after looks
+  R18: >-
+    renaming the Shell's active id would drop the page-scoped CSS (.page-progression,
+    .page-characters, .page-settings) and v10_compat.js's .page-history hook (A39) -> the page-<id>
+    class keeps today's values and only the highlighted nav item is mapped; ux-reviewer compares
+    each moved page before/after
+
+ROLLBACK:
+  - no branch commits during the plan; before BATCH_1 and after each passed batch a durable snapshot ref refs/ux-trust/after-BATCH_n is written (EXECUTION_NOTES SNAPSHOT; in the repo, not the session scratchpad)
+  - >-
+    roll back to the state after BATCH_k (k = 0 means before the plan), from ROOT: (1) snapshot the
+    current state the same way as refs/ux-trust/pre-rollback-<n>; (2) delete the files added since k:
+    git diff --name-only --diff-filter=A refs/ux-trust/after-BATCH_k refs/ux-trust/pre-rollback-<n>
+    | xargs -r rm --; (3) git restore --source=refs/ux-trust/after-BATCH_k --worktree -- .
+    ':(exclude)plan-spec-*.yaml' (restores every file of the snapshot, including legacy files deleted
+    later, and removes tracked files the snapshot does not have); (4) re-run TEST_CMD to confirm
+  - a failing batch that has not passed yet is undone by restoring after-BATCH_<previous> the same way; the pre-rollback ref keeps the failed attempt for inspection
+  - new runs columns loot_value/salvage_value are additive with DEFAULT 0; old code ignores them; never dropped
+  - deleted legacy files come back with git checkout HEAD -- <file> (HEAD 98a9ee9 still has them) plus their script tags
+  - redirects and new routes are removable without data impact; /?view=settings, /progression?view=characters, /progression and /corp rendering returns with the reverted router
+
+OUT_OF_SCOPE:
+  - "DF1: wont: local game-log companion/overlay strip (user said ignore it)"
+  - "DF2: wont: valuing or estimating from pasted loot contents (ISK value typed after the run only)"
+  - "DF3: wont: prompting for or requiring the wave stepper (wave tracking stays optional)"
+  - "DF4: product-debt: saving per-wave timings server-side and per-wave averages (client-side splits only)"
+  - "DF5: tech-debt: push to main, production rebuild and deploy of this plan's work (user must ask per turn)"
+  - "DF6: wont: blending corp numbers into the user's own estimate (side-by-side reference only)"
+  - "DF7: product-debt: per-ship/per-fit own estimate and variant-level corp reference (sample size; corp data is per site)"
+  - "DF8: tech-debt: one-off repair of stale escalation_sale_value rows from beta_features.js (totals already ignore them, A25)"
+  - "DF9: wont: prod_update_v3.js wave-trigger overrides the wiki does not confirm (wiki wins)"
+  - "DF10: tech-debt: React rewrite of legacy charts and loaders next_update_v2.js, dashboard_beta.js, history.js, v10_compat.js (not trust-UI page-patching)"
+  - "DF11: product-debt: fold the Statistics page into Dashboard as a tab (user keeps Statistics as its own page for now; only after BATCH_11 to BATCH_14 are verified)"
+
+# CRITIQUE-LOG
+# R1 HAS_CRITICAL C1 History total_with_ess double count on frozen Dashboard panel -> keep d["total"], add total_with_ess, acceptance on Dashboard 7-day total
+# R1 HAS_CRITICAL C2 sidebar unresolved vs open_questions empty -> user chose 6 items, Corp dissolved; Q8 resolved, A26 verified, gate and R14 removed
+# ACCEPTED_RISKS none (M1-M4 and m1-m4 fixed in body)
+# ACCEPTED_RISKS MJ1 BATCH_10 must also change tests/test_corp_ui.py:208-211 to go to /settings directly (Security card stays on Preferences); executor adds it to TESTS_UPDATED
+# ACCEPTED_RISKS MJ2 /pilots boot payload must include version (brand and cache tokens); add to BATCH_8 acceptance when executing
+# ACCEPTED_RISKS MJ3 relabel own rows "any ship, 90 days" and retitle the card "Per pilot: you vs corp in <ship>" in running screen, site card and CORP_REFERENCE
+# ACCEPTED_RISKS MJ4 BATCH_10 adds tests/test_trust_ui.py cases for the dialog corp line, History breakdown corp line and /api/corp request count; define dialog line content and which pilot History uses
+# ACCEPTED_RISKS mn1-mn7 period links /pilots/progression?days=N and /history/corp?days=N, README update, naming decision for ux-reviewer, boot page id wording, one corp label string, line-ref drift, stale applies_when record
+# R2 CLEAN HASH=4096484a9f31deef5f478682964e7bc7cb427395a02af2e3d9e8721c5f302ae5

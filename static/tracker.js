@@ -4,6 +4,7 @@ let DATA=window.DATA;
 let timerHandle=null;
 let modalCloseHandler=null;
 const fmtM=v=>(Number(v||0)/1e6).toFixed(2)+"m";
+const confWord=n=>(window.eveConfidence?window.eveConfidence(n):{word:n>=10?"high confidence":"too few"}).word;
 const $=s=>document.querySelector(s);
 const escapeHtml=s=>String(s??"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[m]));
 const rawIsk=v=>Number(String(v??"").replace(/[^0-9]/g,"")||0);
@@ -185,16 +186,16 @@ function siteStripHtml(site,variant,st,corp,failed){
  const pilot=ch.find(x=>x.id===checked[0])||ch.find(x=>x.role==="main")||ch[0]||null;
  const pp=pilot?(est?.per_pilot||[]).find(x=>x.character_id===pilot.id):null;
  const fleet=failed?row("Your average · whole fleet","Estimate unavailable. Select the variant again to retry."):ready
-  ?row("Your average · whole fleet",`~${fmtM(est.avg_bounty)}/run · ~${fmtM(est.avg_isk_hr)}/h ${paceBadge("est","Estimated from your confirmed runs of this variant")}`)
+  ?row("Your average · whole fleet",`~${fmtM(est.avg_bounty)}/run · ~${fmtM(est.avg_isk_hr)}/h, ${confWord(est.runs)} ${paceBadge("est","Estimated from your confirmed runs of this variant")}`)
   :row("Your average · whole fleet",`${paceBadge("pending","Needs confirmed runs of this variant")} <small>${est?.runs||0} of ${min}</small>`);
  const name=pilot?.name||"you";
  const own=failed?row(`You · ${escapeHtml(name)} · per pilot`,"Estimate unavailable")
-  :pp?.ready?row(`You · ${escapeHtml(name)} · per pilot`,`~${fmtM(pp.avg_bounty)}/run · ~${fmtM(pp.avg_isk_hr)}/h ${paceBadge("est","Estimated from your confirmed runs of this variant")}`)
+  :pp?.ready?row(`You · ${escapeHtml(name)} · per pilot`,`~${fmtM(pp.avg_bounty)}/run · ~${fmtM(pp.avg_isk_hr)}/h, ${confWord(pp.runs)} ${paceBadge("est","Estimated from your confirmed runs of this variant")}`)
   :row(`You · ${escapeHtml(name)} · per pilot`,`${paceBadge("pending","Needs confirmed runs of this variant")}${pp?` <small>${pp.runs} of ${min}</small>`:""}`);
  const usual=st?.fits?.[0]||null,days=corp?.days||30;
  const css=usual&&corp?(corp.ship_sites||[]).find(x=>x.site===site&&(usual.ship_type_id?x.ship_type_id===usual.ship_type_id:x.ship===usual.ship)):null;
  const label=`Corp · ${escapeHtml((css?.ship||usual?.ship)||"your usual ship")} · per pilot, all variants, ${days} days`;
- const cr=css?row(label,`~${fmtM(css.avg_isk)}/run · ~${fmtM(css.avg_isk_hr)}/h · ${css.runs} run${css.runs===1?"":"s"}`)
+ const cr=css?row(label,`~${fmtM(css.avg_isk)}/run · ~${fmtM(css.avg_isk_hr)}/h · ${css.runs} run${css.runs===1?"":"s"}, ${confWord(css.runs)}`)
   /* failed or corp off */:row(label,failed?"Estimate unavailable":corp===null?"Corp data unavailable":usual?"No corp data for this ship":"Run this variant once to see your usual ship");
  // The whole-fleet line is deliberately not adjacent to the per-pilot corp line: different units, never a comparison.
  return `<span class="small-title">${escapeHtml(site)} · ${escapeHtml(variant)}</span>${fleet}<div class="site-ref-pilot">${own}${cr}</div>`;
@@ -261,14 +262,14 @@ function renderPace(run,c){
  else if(c.overall&&Number(c.overall.median_seconds)>0)ref={sec:Number(c.overall.median_seconds),label:`usual finish · your runs, ${c.st?.scope==="variant"?"this variant":"all variants"}`};
  paceRefSec=ref?ref.sec:0;
  const progress=ref?`<div id="finishProgress" class="finish-progress" role="progressbar" aria-label="Progress to usual finish" aria-valuemin="0" aria-valuemax="${Math.round(ref.sec)}" aria-valuenow="0"><div class="finish-track"><div class="finish-fill"></div><i class="finish-marker" style="left:80%"></i></div><div class="finish-meta"><span class="finish-text"></span><span class="finish-label">${escapeHtml(ref.label)}</span></div></div>`:"";
- const avg=ready?`<p><b>~${fmtM(est.avg_bounty)}</b>/run · <b>~${fmtM(est.avg_isk_hr)}</b>/h ${paceBadge("est","Estimated from your confirmed runs of this variant")}</p><small>median ${refDur(est.median_seconds)} · ${est.runs} runs · ${est.days||90} days</small>`
+ const avg=ready?`<p><b>~${fmtM(est.avg_bounty)}</b>/run · <b>~${fmtM(est.avg_isk_hr)}</b>/h ${paceBadge("est","Estimated from your confirmed runs of this variant")}</p><small>median ${refDur(est.median_seconds)} · ${est.runs} runs, ${confWord(est.runs)} · ${est.days||90} days</small>`
   :`<p>${paceBadge("pending","Needs confirmed runs of this variant")} ${est?.runs||0} of ${min} confirmed runs</p>`;
  const ch=(typeof DATA!=="undefined"?DATA.characters:[])||[],pn=c.own?(ch.find(x=>x.id===c.own.character_id)?.name||"you"):"you";
  const pp=c.own?(est?.per_pilot||[]).find(x=>x.character_id===c.own.character_id):null;
- const ownRow=pp?.ready?`<p class="pace-row"><span>You · ${escapeHtml(pn)} · per pilot, any ship, this variant, 90 days</span><b>~${fmtM(pp.avg_bounty)}/run · ~${fmtM(pp.avg_isk_hr)}/h</b> ${paceBadge("est","Estimated from your confirmed runs of this variant")}</p>`
+ const ownRow=pp?.ready?`<p class="pace-row"><span>You · ${escapeHtml(pn)} · per pilot, any ship, this variant, 90 days</span><b>~${fmtM(pp.avg_bounty)}/run · ~${fmtM(pp.avg_isk_hr)}/h, ${confWord(pp.runs)}</b> ${paceBadge("est","Estimated from your confirmed runs of this variant")}</p>`
   :`<p class="pace-row"><span>You · ${escapeHtml(pn)} · per pilot, any ship, this variant</span>${paceBadge("pending","Needs confirmed runs of this variant")}${pp?` <small>${pp.runs} of ${min}</small>`:""}</p>`;
  const css=c.css;
- const corpRow=css?`<p class="pace-row"><span>Corp · ${escapeHtml(css.ship||"ship")} · per pilot, all variants, ${c.corp?.days||30} days</span><b>~${fmtM(css.avg_isk)}/run · ~${fmtM(css.avg_isk_hr)}/h · avg ${refDur(css.avg_duration)} · ${css.runs} run${css.runs===1?"":"s"}</b></p>`:`<p class="pace-row"><span>Corp · per pilot</span><b>${c.corpFailed?"Corp data unavailable":"No corp data for this ship"}</b></p>`;
+ const corpRow=css?`<p class="pace-row"><span>Corp · ${escapeHtml(css.ship||"ship")} · per pilot, all variants, ${c.corp?.days||30} days</span><b>~${fmtM(css.avg_isk)}/run · ~${fmtM(css.avg_isk_hr)}/h · avg ${refDur(css.avg_duration)} · ${css.runs} run${css.runs===1?"":"s"}, ${confWord(css.runs)}</b></p>`:`<p class="pace-row"><span>Corp · per pilot</span><b>${c.corpFailed?"Corp data unavailable":"No corp data for this ship"}</b></p>`;
  box.innerHTML=`<div class="pace-head"><span class="small-title">Typical pace</span><div class="pace-line">${pace}</div></div>${progress}
   <div class="pace-cards">
    <article class="pace-card" id="paceAvgCard"><span class="small-title">Your average · whole fleet</span>${avg}</article>
@@ -571,8 +572,8 @@ async function fillCorpRefLine(run,pilots,estimate){
  const el=$("#corpRefLine");if(!el||!corp||corp.status!=="ok")return;
  const row=(corp.ship_sites||[]).find(x=>x.site===run.anomaly&&(p.ship_type_id?x.ship_type_id===p.ship_type_id:x.ship===p.ship));
  const pp=((estimate&&estimate.per_pilot)||[]).find(x=>x.character_id===p.character_id);
- const own=pp&&pp.ready?`You · ${p.name} · per pilot: ~${fmtM(pp.avg_bounty)}/run (this variant). `:"";
- el.textContent=row?`${own}Corp · ${p.ship} · per pilot, this site, all variants, ${corp.days||30} days: ~${fmtM(row.avg_isk)}/run · ${row.runs} run${row.runs===1?"":"s"}`:`No corp data for ${p.ship} at this site.`;
+ const own=pp&&pp.ready?`You · ${p.name} · per pilot: ~${fmtM(pp.avg_bounty)}/run, ${confWord(pp.runs)} (this variant). `:"";
+ el.textContent=row?`${own}Corp · ${p.ship} · per pilot, this site, all variants, ${corp.days||30} days: ~${fmtM(row.avg_isk)}/run · ${row.runs} run${row.runs===1?"":"s"}, ${confWord(row.runs)}`:`No corp data for ${p.ship} at this site.`;
  el.hidden=false;
 }
 async function showQuickResult(run,escalations,bountyPending,estimate){
@@ -584,7 +585,7 @@ async function showQuickResult(run,escalations,bountyPending,estimate){
  }else if(est){
   bountyCell=`~${fmtM(est.avg_bounty)}${trustBadge("pending")}`;
   iskHrCell=secs>0?`~${fmtM(est.avg_bounty/secs*3600)}/h${trustBadge("est")}`:trustBadge("pending");
-  noteText=`Whole-fleet estimate from your ${est.runs} confirmed runs of ${run.anomaly} · ${est.variant} (${est.days} days). Bounty is confirmed when ESI syncs.`;
+  noteText=`Whole-fleet estimate from your ${est.runs} confirmed runs, ${confWord(est.runs)}, of ${run.anomaly} · ${est.variant} (${est.days} days). Bounty is confirmed when ESI syncs.`;
  }else{
   bountyCell=trustBadge("pending");iskHrCell=trustBadge("pending");
   const n=estimate?estimate.runs:0,mn=estimate?estimate.min_runs:3;
@@ -603,7 +604,7 @@ async function showQuickResult(run,escalations,bountyPending,estimate){
   <label id="escValueRow" class="conditional-value hidden"><span id="escValueLabel">Escalation sale value</span><input id="escValue" class="isk-input" inputmode="numeric" value=""></label>
   <details id="runLootRow" class="run-loot-row"><summary>+ Add loot &amp; salvage value (optional)</summary>
    <div class="details-grid"><label>Loot value (ISK)<input id="runLoot" class="isk-input" inputmode="numeric" value=""></label><label>Salvage value (ISK)<input id="runSalvage" class="isk-input" inputmode="numeric" value=""></label></div>
-   <p class="hint">Ordinary site loot and salvage only; escalation and rare-spawn drops go in their own fields. Added to this site's total (Bounty ISK/h is not affected). Leave empty if you add loot when you end the session.</p></details>
+   <p class="hint">Ordinary site loot and salvage only; escalation and rare-spawn drops go in their own fields. Added to this site's total and counted in Ratting ISK/h (Bounty ISK/h is not affected). Leave empty if you add loot when you end the session.</p></details>
   <label class="toggle-row"><input id="gotRare" type="checkbox"><span>Commander / rare spawn</span></label>
   <div id="rareFields" class="conditional hidden"><select id="rareType"><option>Commander</option><option>Dreadnought</option><option>Titan</option><option>Other</option></select>
     <label class="mini-toggle"><input id="gotRareLoot" type="checkbox"><span>Rare drop / loot value</span></label>

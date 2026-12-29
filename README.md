@@ -22,7 +22,7 @@ Choose the site and variant, track the active timer, and use the wave/trigger he
 
 ### History
 
-Browse completed sites and sessions, including duration, bounty, ISK/h, bonuses, loot, salvage, ESS payments, escalations, and rare-spawn results.
+Browse every completed site in one table, including duration, bounty, ISK/h, bonuses, loot, salvage, ESS payments, escalations, and rare-spawn results. A site that belongs to a session shows the session number; click it to see and correct the session's totals.
 
 [![EVE Ratting Tracker History](docs/screenshots/history.webp)](docs/screenshots/history.webp?raw=1)
 
@@ -39,15 +39,16 @@ Browse completed sites and sessions, including duration, bounty, ISK/h, bonuses,
 - **EWAR kill-first infrastructure** for the wave helper: renders priority callouts and row badges from `static/npc_ewar_data.js` (only NPCs with a cited source are listed).
   - Add an NPC: one line in `npc_ewar_data.js` (`'<exact name>':{tags:[...],src:'https://...'}`) with a source that states the EWAR, then bump its `?v=` token in `templates/react.html`.
   - Add a tag: an `EWAR_TAG_INFO` entry plus a `.ewar-<tag>` rule in `static/app.css` (stats_wave section).
-- **Session tracking** so multiple sites can be grouped into one ratting session.
+- **Session tracking** so multiple sites can be grouped into one ratting session, and sessions on the same evening grouped for ESS matching.
 - **Income tracking** for bounty, ESS, loot, salvage, sold escalations, escalations run personally, and commander/rare-spawn drops.
-- **Performance dashboard** with session totals, averages, ISK/h trends, recent runs, and best-session performance.
-- **History** with detailed site/session records and editable results.
+- **Performance dashboard** with Total ISK, one Ratting ISK/h (by ship or all ships, with its bounty/ESS/loot/salvage/rare parts), Sites, Best site, Recommended Site, and Recent Runs grouped by evening.
+  - **Recommended Site** names the best current site type, based on your last 12 completed sites (bounty, ESS, loot, salvage); sites still awaiting ESI confirmation for their session are left out and named.
+- **History** with one site table and editable results; a session is corrected by clicking its number in the Session column, which opens its totals, loot, salvage and a Delete option. Its ISK/hr column is the dashboard chart's Ratting ISK/h basis (bounty + ESS share + loot + salvage + rare drop), not bounty alone, so a site reads the same way everywhere.
   - Filter the site table by text (anomaly, variant, system, ship, fit), site, ship and date range, and sort by Date, System, Anomaly, Ship, Time, Bounty or ISK/hr. Filter and sort state lives in the URL, so views can be bookmarked and the pager keeps them.
-  - **Download CSV** exports every run matching the current filters and sort (not just the visible page) from `/api/history/runs.csv`. Text cells starting with `=`, `+`, `-`, `@`, tab or CR are prefixed with `'` so spreadsheets do not run them as formulas.
+  - **Download CSV** exports every run matching the current filters and sort (not just the visible page) from `/api/history/runs.csv`, `isk_per_hour` on the same Ratting ISK/h basis as the site table; `ess_share_isk`, `session_loot_share_isk` and `session_salvage_share_isk` break that figure's shares out, and `income_isk` is their sum with bounty and the rare drop (bounty_isk, loot_value_isk, salvage_value_isk and total_isk stay the run's own, unapportioned values). Text cells starting with `=`, `+`, `-`, `@`, tab or CR are prefixed with `'` so spreadsheets do not run them as formulas.
   - TODO: `docs/screenshots/history.webp` predates the filter bar and Ship column and needs to be retaken.
-- **Progression statistics** for site performance, escalation rates, rare spawns, milestones, character SP, and training queue information.
-- **Statistics → Fit by Site** ranks your own ships and fits by average ISK/h at each site, with an on-demand corp comparison.
+- **Statistics** for site performance, escalation rates, rare spawns, ship performance, ship × site, fits by site and milestones, with a Corp compare section (character SP and training queue stay under **Pilots**).
+- **Statistics → Fit by Site** ranks your own ships and fits by average ISK/h at each site, with an on-demand corp comparison; **History → Corp compare** and **Statistics → Corp compare** share the same data and request.
 - **Background ESI synchronization** so an ESI delay does not stop the active tracker.
 
 ## How to Use
@@ -61,13 +62,13 @@ Browse completed sites and sessions, including duration, bounty, ISK/h, bonuses,
 7. When the site is finished, press **Complete Site** and record any escalation, rare spawn, or other result that applies.
 8. When you are finished ratting, end the session (in the **Tracker**) and add any **loot or salvage** collected during that session. A session you leave open shows as a banner at the top of the **Dashboard**, where you can resume it or end it.
 9. Use **Sync ESI** when needed. Bounty and ESS information is matched to your tracked activity as ESI data becomes available.
-10. Review your results in **Dashboard**, **History**, and **Progression** (under **Pilots**).
+10. Review your results in **Dashboard**, **History**, and **Statistics**.
 
 ## Ship Tracking
 
 - The ship flown is filled in from your ESI-synced character data as each site run starts. `ESI_SHIP_DETECT` only controls the manual **Detect Ship** action for an already-active run.
-- **Pilots → Progression → Ship Performance** breaks down sites, pilots, average ISK/site and ISK/h, and best site by ship.
-- **Pilots → Progression → Ship × Site** shows which ships perform best on which anomaly.
+- **Statistics → Ship Performance** breaks down sites, pilots, average ISK/site and ISK/h, and best bounty of one site by ship.
+- **Statistics → Ship × Site** shows which ships perform best on which anomaly.
 - You can set a personal fit label per ship (e.g. "Ishtar - ratting fit") to tell builds apart in your own stats. The pasted EFT fitting text itself always stays private to you — only the label can ever be shared, and only if you opt in separately (see Corp Sharing & Privacy).
 
 ## Corp Sharing & Privacy
@@ -83,7 +84,9 @@ Corp sharing is **off by default** and opt-in per character, configured in **Set
 
 ## Understanding the Income Numbers
 
-**Ratting ISK/h** measures the ratting performance itself using **Bounty + ESS** over the tracked site time.
+**Ratting ISK/h** measures ratting performance using **Bounty + ESS + loot + salvage** over the tracked site time (rare drops count as loot); escalations are not counted. The Dashboard shows it for your current ship, or for all ships together, with the number of sites it's based on and a confidence word ("4 sites, too few" up to "40+ sites, high confidence"). The Dashboard chart shows the same basis per site — each loot/salvage share is estimated from the session's own loot/salvage when it wasn't entered per site.
+
+**Best site** is the site type with the best average Ratting ISK/h for that ship, shown as soon as one is completed, with the same confidence word as above since it can still move a lot on few sites.
 
 **Total ISK** represents the actual recorded session income and can also include **loot, salvage, rare drops, and realized escalation value**.
 
@@ -92,6 +95,11 @@ For escalations:
 - **Sold** counts the sale value as realized income.
 - **Ran Myself** counts the recorded escalation loot value as realized income.
 - Pending/unrealized escalations do not inflate the income totals.
+
+When corp sharing is on, the Dashboard chart's **Corp average** chip draws a flat line per
+site type from your corporation's shared ISK/h (bounty only, per pilot - not the same basis
+as your own dots) and a like-for-like row comparing the two. It fetches corp data only once
+you turn it on.
 
 ## Site Helper Notes
 

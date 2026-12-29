@@ -10,7 +10,7 @@ import json
 import re
 import sys
 
-PAGES = ["/", "/history", "/history/corp", "/tracker", "/statistics", "/pilots", "/pilots/progression",
+PAGES = ["/", "/history", "/history/corp", "/tracker", "/statistics", "/pilots",
          "/settings", "/settings/corp-sharing"]
 WIDTHS = [375, 1024, 1440]
 PROPS = ["display", "position", "margin-top", "margin-right", "margin-bottom", "margin-left", "padding-top",

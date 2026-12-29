@@ -64,7 +64,6 @@ def test_history_pagination_income_rendering_and_visualizations(page, test_app):
             )
     page.goto(base_url(page) + "/history?days=7")
     expect(page.locator('[data-pagination="runs"]')).to_contain_text("Page 1 of 2")
-    expect(page.locator('[data-pagination="sessions"]')).to_contain_text("Page 1 of 2")
     expect(page.locator(".history-metrics .metric-card").first.locator("b")).to_have_text("35")
     expect(page.locator(".escalation-list")).to_contain_text("123M ISK")
     expect(page.locator(".history-main tbody tr")).to_have_count(30)
@@ -102,7 +101,7 @@ def test_progression_luck_statistics_render_from_all_recent_sites(page, test_app
                     rare[i], (i + 1) * 1_000_000, 0, end.isoformat(),
                 ),
             )
-    page.goto(base_url(page) + "/progression?days=7")
+    page.goto(base_url(page) + "/statistics?days=7")
     expect(page.locator("#sitePerformanceV3")).to_be_visible()
     luck = page.locator(".luck-section")
     expect(luck).to_be_visible()

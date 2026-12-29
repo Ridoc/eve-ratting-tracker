@@ -147,19 +147,21 @@ def test_todays_bounty_subtitle_counts_pending_runs_and_is_absent_at_zero(page, 
 
 
 def test_history_run_and_session_rows_show_pending_then_no_pending_badge(page, test_app):
-    sid = seed_session(test_app, [False, True])
+    seed_session(test_app, [False, True])
     page.goto(base_url(page) + "/history?days=30")
     expect(page.locator(".history-main")).to_be_visible()
     rows = page.locator(".history-main tbody tr[id^=runRow]")
     expect(rows).to_have_count(2)
     expect(rows.locator(".trust-badge.is-pending")).to_have_count(1)
-    session_row = page.locator(f"#sessionRow{sid}")
-    expect(session_row.locator(".trust-badge.is-pending")).to_have_count(1)
+    rows.first.locator(".session-link").click()
+    expect(page.locator(".modal .trust-badge.is-pending")).to_have_count(1)
+    page.click(".modal .icon-btn")
     with sqlite3.connect(db_path(test_app)) as c:
         c.execute("UPDATE runs SET esi_synced_at=ended_at WHERE esi_synced_at IS NULL")
     page.reload()
     expect(page.locator(".history-main tbody tr[id^=runRow] .trust-badge.is-pending")).to_have_count(0)
-    expect(page.locator(f"#sessionRow{sid} .trust-badge.is-pending")).to_have_count(0)
+    page.locator(".history-main tbody tr[id^=runRow]").first.locator(".session-link").click()
+    expect(page.locator(".modal .trust-badge.is-pending")).to_have_count(0)
 
 
 def test_dashboard_recent_session_rows_show_badge(page, test_app):
@@ -258,10 +260,9 @@ def test_dashboard_total_isk_surfaces_breakdown_parts_sum_exactly_to_total(page,
     open_dashboard(page)
     perf = boot_of(page, "/?days=7")["perf"]
     card = page.locator(".metric-card").filter(has_text="Total ISK").first
-    compact = page.locator(".compact-stat").filter(has_text="Total ISK").first
     rows = page.locator(".mock-recent-row")
     expect(rows.first).to_be_visible()
-    for host in (card, compact, rows.first):
+    for host in (card, rows.first):
         trigger = host.locator("button.breakdown-trigger")
         expect(trigger).to_have_count(1)
         expect(trigger).to_have_attribute("aria-expanded", "false")
@@ -270,7 +271,6 @@ def test_dashboard_total_isk_surfaces_breakdown_parts_sum_exactly_to_total(page,
         close_all(page)
     card_trigger = card.locator("button.breakdown-trigger")
     assert cents(card_trigger.get_attribute("data-isk")) == cents(perf["total_isk"])
-    assert cents(compact.locator("button.breakdown-trigger").get_attribute("data-isk")) == cents(perf["total_isk"])
     newest = perf["rows"][-1]
     row_trigger = rows.first.locator("button.breakdown-trigger")
     assert cents(row_trigger.get_attribute("data-isk")) == cents(newest["total_isk"])
@@ -321,7 +321,7 @@ def test_breakdown_hover_opens_and_leaving_closes(page, test_app):
 def test_breakdown_focus_opens_escape_closes_enter_toggles(page, test_app):
     seed_money_session_ui(test_app, ess=2 * MIN)
     open_dashboard(page)
-    trigger = page.locator(".compact-stat").filter(has_text="Total ISK").first.locator("button.breakdown-trigger")
+    trigger = page.locator(".metric-card").filter(has_text="Total ISK").first.locator("button.breakdown-trigger")
     pop = page.locator(f"[id='{trigger.get_attribute('aria-controls')}']")
     # focus() may scroll the trigger into view and the popover closes on scroll by design,
     # so settle the scroll position first.
@@ -357,11 +357,12 @@ def test_breakdown_click_toggles_and_outside_click_closes(page, test_app):
 
 
 def test_history_session_total_cell_shows_total_with_ess_and_breakdown(page, test_app):
-    sid, _ = seed_money_session_ui(test_app, loot=2 * MIN, salvage=3 * MIN, escalation=30 * MIN, rare=5 * MIN, ess=7 * MIN)
+    sid, rid = seed_money_session_ui(test_app, loot=2 * MIN, salvage=3 * MIN, escalation=30 * MIN, rare=5 * MIN, ess=7 * MIN)
     page.goto(base_url(page) + "/history?days=30")
     session = next(s for s in boot_of(page, "/history?days=30")["history"]["sessions"] if s["id"] == sid)
     assert session["total_with_ess"] == session["total"] + 7 * MIN
-    trigger = page.locator(f"#sessionRow{sid} button.breakdown-trigger")
+    page.locator(f"#runRow{rid} .session-link").click()
+    trigger = page.locator(".modal button.breakdown-trigger")
     expect(trigger).to_have_count(1)
     assert cents(trigger.get_attribute("data-isk")) == cents(session["total_with_ess"])
     _, parts = trigger_parts(page, trigger)
@@ -371,15 +372,19 @@ def test_history_session_total_cell_shows_total_with_ess_and_breakdown(page, tes
         "escalation": cents(30 * MIN), "rare": cents(5 * MIN)}
 
 
-def test_history_runless_ess_only_session_row_shows_ess_total_and_only_ess_and_bounty_parts(page, test_app):
-    sid, _ = seed_money_session_ui(test_app, ess=9 * MIN, with_run=False, ended_minutes_ago=2)
+def test_history_runless_ess_only_session_has_no_row_but_shows_in_ess_payment_history(page, test_app):
+    """A session with no runs left (e.g. all its runs were deleted) has no row in the Session & Site
+    History table any more, since that table is keyed off runs; its ESS payment still shows in the
+    separate ESS Payment History panel. There is no dialog for it to open (nothing links to it)."""
+    sid, rid = seed_money_session_ui(test_app, ess=9 * MIN, with_run=False, ended_minutes_ago=2)
+    assert rid is None
     page.goto(base_url(page) + "/history?days=30")
-    trigger = page.locator(f"#sessionRow{sid} button.breakdown-trigger")
-    expect(trigger).to_have_count(1)
-    assert cents(trigger.get_attribute("data-isk")) == cents(9 * MIN)
-    _, parts = trigger_parts(page, trigger)
-    assert_sum_rule(trigger, parts)
-    assert set(parts) == {"bounty", "ess"} and cents(parts["ess"]) == cents(9 * MIN)
+    expect(page.locator("tr[id^='runRow']")).to_have_count(0)
+    ess = boot_of(page, "/history?days=30")["history"]["ess"]
+    assert any(cents(e["amount"]) == cents(9 * MIN) for e in ess)
+    ess_panel = page.locator(".panel", has_text="ESS Payment History")
+    expect(ess_panel.locator("tbody tr")).to_have_count(1)
+    assert re.search(r"\d", ess_panel.locator("tbody tr td b").inner_text())
 
 
 def test_history_run_bounty_cell_breakdown_has_bounty_escalation_rare(page, test_app):
@@ -395,19 +400,13 @@ def test_history_run_bounty_cell_breakdown_has_bounty_escalation_rare(page, test
 
 
 def fmt_total(n):
-    """Mirror of fmt() in static/next_update_v2.js (what #totalIskValue shows, without the ' ISK' suffix)."""
-    if n >= 1e9:
-        return f"{n / 1e9:.2f}B"
-    if n >= 1e6:
-        return f"{n / 1e6:.1f}M"
-    if n >= 1e3:
-        return f"{n / 1e3:.0f}K"
-    return f"{round(n)}"
+    """Mirror of isk() in static/dashboard_beta.js (what #totalIskValue shows, without the ' ISK' suffix)."""
+    return f"{n / 1e6:.1f}M"
 
 
 def test_dashboard_total_isk_panel_has_no_double_count_of_assigned_ess(page, test_app):
-    """Panel 7-day total = perf.total_isk + unassigned ESS. A run-less session counts in the panel but has no
-    Dashboard row (A35), so its total_with_ess is added back; the shared test DB may hold such sessions."""
+    """Strip total (all types on) = perf.total_isk exactly: unmatched ESS and run-less sessions show only in
+    #totalIskNote (DESIGN.STRIP.note), never folded into #totalIskValue."""
     seed_money_session_ui(test_app, loot=2 * MIN, escalation=30 * MIN, rare=5 * MIN, ess=7 * MIN, bounty=10 * MIN)
     now = datetime.now(timezone.utc)
     with sqlite3.connect(db_path(test_app)) as c:
@@ -417,16 +416,14 @@ def test_dashboard_total_isk_panel_has_no_double_count_of_assigned_ess(page, tes
     open_dashboard(page)
     expect(page.locator("#totalIskValue")).to_contain_text("ISK")
     expect(page.locator("#totalIskValue")).not_to_have_text("—")
+    remaining = page.locator('.site-type-chip[aria-pressed="false"]')
+    while remaining.count():
+        remaining.first.click()
     perf = boot_of(page, "/?days=7")["perf"]
-    history = boot_of(page, "/history?days=7")["history"]
-    cutoff = now - timedelta(days=6)
-    parse = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
-    runless = sum(s["total_with_ess"] for s in history["sessions"]
-                  if s["site_count"] == 0 and parse(s["ended_at"]) >= cutoff)
-    unassigned = sum(e["amount"] for e in history["ess"] if e["session_id"] is None and parse(e["date"]) >= cutoff)
+    unassigned = perf["outside_sites"]["unassigned_ess"]
     assert unassigned >= 3 * MIN
-    expected = perf["total_isk"] + unassigned + runless
-    expect(page.locator("#totalIskValue")).to_have_text(f"{fmt_total(expected)} ISK")
+    expect(page.locator("#totalIskValue")).to_have_text(f"{fmt_total(perf['total_isk'])} ISK")
+    expect(page.locator("#totalIskNote")).to_contain_text(f"{fmt_total(unassigned)} ESS without a session")
 
 
 # ---------------------------------------------------------------------------
@@ -751,8 +748,8 @@ def test_no_legacy_beta_scripts_and_no_console_errors(page, test_app):
 def test_brand_and_dashboard_labels_render_natively(page, test_app):
     page.goto(base_url(page) + "/")
     expect(page.locator(".brand small")).to_contain_text("Beta")
-    expect(page.locator(".metric-card span").filter(has_text="Best Ratting ISK/h")).to_have_count(1)
-    expect(page.locator(".performance-panel h2")).to_have_text("Ratting ISK per Hour")
+    expect(page.locator(".metric-card span").filter(has_text="Best site")).to_have_count(1)
+    expect(page.locator(".performance-panel h2")).to_have_text("Ratting ISK/h per site")
     page.goto(base_url(page) + "/tracker")
     expect(page.locator(".tracker-stats .card span").filter(has_text="Tracked Bounty ISK/h")).to_have_count(1)
 
@@ -770,11 +767,13 @@ def test_legacy_shell_scripts_gone_and_sync_card_native(page, test_app):
     assert errors == [], errors
 
 
-def test_dashboard_history_request_asks_for_analytics_window(page, test_app):
+def test_dashboard_makes_no_history_request(page, test_app):
+    """The Total ISK strip reads perf.points/perf.outside_sites straight from the Dashboard's own boot
+    data (BATCH_3); the old heatmap panel's own /history?days=...&analytics=1 fetch is gone with it."""
     page.goto(base_url(page) + "/")
     page.wait_for_timeout(800)
     urls = page.evaluate("performance.getEntriesByType('resource').map(r=>r.name).filter(n=>n.includes('/history?days='))")
-    assert urls and all("analytics=1" in u for u in urls), urls
+    assert urls == [], urls
 
 
 # ---- BATCH_13: site_results.js and the batch1 status rewrite retired ----------------------------------

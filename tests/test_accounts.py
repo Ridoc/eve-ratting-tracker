@@ -93,6 +93,12 @@ def test_cross_user_all_resource_boundaries_and_empty_account(isolated, monkeypa
     assert a.post("/api/session/end",json={"notes":"PRIVATE-SESSION-A"}).status_code==200
     with app.db() as db:
         db.execute("INSERT INTO ess_events(user_id,character_id,entry_id,date,amount,session_id) VALUES(1,1001,77,?,123,?)",(app.iso(),sid))
+        # a ship + a synced date so user A's /statistics boot has real rows in
+        # site_performance/ship_performance/ship_site_performance/fit_site_performance
+        # (see the isolation check below the private-text walk)
+        a_ships=json.dumps([{"character_id":1001,"character":"Pilot 1001","ship_type_id":17715,
+                              "ship":"Gila","ship_source":"manual","fit_label":"FIT-A","fit_eft":None}])
+        db.execute("UPDATE runs SET ships_json=?,esi_synced_at=? WHERE id=?",(a_ships,app.iso(),rid))
         before={t:[dict(r) for r in db.execute(f"SELECT * FROM {t}")] for t in ("runs","sessions","ess_events","characters")}
     assert authenticate(app,monkeypatch,b,2002).status_code==303
     dash=b.get("/api/dashboard?user_id=1").json()
@@ -103,15 +109,31 @@ def test_cross_user_all_resource_boundaries_and_empty_account(isolated, monkeypa
     assert b.post("/api/preferences/favorite-site",json={"anomaly":"Angel Haven","favorite":True,"user_id":1}).status_code==200
     assert b.get("/api/dashboard").json()["favorite_sites"]==["Angel Haven"]
     assert a.get("/api/dashboard").json()["favorite_sites"]==["Angel Hub"]
-    # BATCH_1 (plan-spec-stats-corp-wave-enhancements.yaml): /statistics is a
-    # new page route and must be walked here too (acceptance_check 3 / R18).
-    for path in ("/", "/tracker", "/history?analytics=1", "/dashboard", "/progression", "/progression?view=characters", "/?view=settings", "/corp", "/statistics", "/settings", "/pilots", "/history/corp", "/pilots/progression", "/settings/corp-sharing"):
+    # BATCH_1 (plan-spec-dashboard-isk-chart-redesign-followup-1.yaml): the
+    # Progression data moved onto Statistics; the old routes now 404 with no
+    # redirect, which the private-text walk below would pass on vacuously
+    # (a 404 body contains none of these strings either way), so they're
+    # asserted on separately.
+    for path in ("/progression", "/progression?view=characters", "/pilots/progression"):
+        r=b.get(path);assert r.status_code==404
+    for path in ("/", "/tracker", "/history?analytics=1", "/dashboard", "/?view=settings", "/corp", "/statistics", "/settings", "/pilots", "/history/corp", "/settings/corp-sharing"):
         r=b.get(path);assert "PRIVATE-A" not in r.text and "PRIVATE-SESSION-A" not in r.text and "Pilot 1001" not in r.text
     # acceptance_check 3: /statistics must actually exist and boot for an
     # owner -- proven here so the anonymous check below is not just "the
     # route doesn't exist", which the auth middleware would make pass
     # vacuously with zero BATCH_1 code written.
     assert "__BOOTSTRAP__" in a.get("/statistics").text
+    # isolation: the five moved per-site/per-ship stats are empty for user B
+    # (no data of their own, no leakage of user A's), populated for user A.
+    b_stats=boot(b,"/statistics")
+    assert b_stats["site_performance"]==[{"ship":None,"n":0,"sites":0,"provisional":False,"seconds":0,"income":0,"isk_hr":None,"types":[]}]
+    assert b_stats["ship_performance"]==[]
+    assert b_stats["ship_site_performance"]==[] and b_stats["fit_site_performance"]==[]
+    assert b_stats["luck_stats"]["sites"]==0
+    a_stats=boot(a,"/statistics")
+    assert a_stats["site_performance"] and a_stats["ship_performance"]
+    assert a_stats["ship_site_performance"] and a_stats["fit_site_performance"]
+    assert a_stats["luck_stats"]["sites"]>0
     anon=client(app)
     r=anon.get("/statistics")
     assert r.status_code==200, r.text

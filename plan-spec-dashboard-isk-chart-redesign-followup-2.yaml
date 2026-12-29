@@ -1,0 +1,719 @@
+# plan-spec-dashboard-isk-chart-redesign-followup-2.yaml
+plan: dashboard-isk-chart-redesign-followup-2
+parent: dashboard-isk-chart-redesign-followup-1
+CRITIQUE_REQUIRED: true
+REPO: /home/zeno/projects/eve-ratting-tracker-fork   # line numbers are from 945959a and shift after the two older specs; search by name
+GOAL: >-
+  One Ratting ISK/h with one definition on the cards, the chart, Site Performance, History and the export, and values
+  that know only the bounty named as such (BASIS.exceptions); the ship as the filter; the run count and a confidence
+  word beside every average ISK/h; the escalation drop rate per site type; runs of one evening
+  shown together; a graph ISK/h per site type on Statistics; simple bars on phones; a data table for every graph.
+
+EXECUTION_ORDER:
+  third: plan-spec-dashboard-isk-chart-redesign-followup-1.yaml, then plan-spec-dashboard-isk-chart-redesign.yaml, then this spec
+  gate: >-
+    before BATCH_1 run python3 -I ~/.claude/hooks/plan_lint.py <spec> /home/zeno/projects/eve-ratting-tracker-fork --done
+    for plan-spec-dashboard-isk-chart-redesign-followup-1.yaml and for plan-spec-dashboard-isk-chart-redesign.yaml.
+    Neither may show an unticked= line. Otherwise stop and report
+  older_specs: both stay as approved and are executed as written; SUPERSEDES says what this spec changes afterwards
+
+TELL_AT_PRESENTATION:
+  - "ESS was never inside bounty_isk of the export; this plan adds it from the ESS payments"
+  - "stored ESS payments that are still open are matched again under the new rule at the first sync or session end, so ISK/h and Total ISK of past days can rise; a payment that two evenings could have earned is not guessed, the chart shows it as Not included"
+  - "the big Ratting ISK/h number is the current ship, all ships stand below it"
+  - "drop rates count all ships together; Recommended Site still uses the last 12 sites of all ships and can reach low confidence at most"
+  - "on phones the chips Gap to average, All-sites trend and Split total ISK are not offered"
+
+EXECUTION_NOTES:
+  - main session executes every batch itself, in checklist order; same local branch feat/dashboard-isk-chart. Never push, rebuild or deploy (DF6); no per-batch commits
+  - "no deploy between BATCH_1 and BATCH_7: until then two definitions are visible side by side"
+  - CACHE_BUST as in the two older specs; tracker.js edits also bump tracker-next-NN in main.tsx
+  - SNAPSHOT as in followup-1 with refs/isk-chart/f2-after-BATCH_n; n=0 is taken before BATCH_1
+  - TESTS names existing tests a batch may change; only where the batch replaces that text, element or basis, never weakened to pass
+  - "NEW: marks a file that does not exist at planning time; the older specs create all four of them"
+  - after the chart spec deleted static/next_update_v2.js a plain plan_lint run of that spec reports it missing; expected
+  - new UI text uses no long dashes; an empty value keeps the existing dash glyph
+
+PREREQ_AGENTS:
+  product-owner: NOT_NEEDED (scope and answers come from the user)
+  ux-designer: NOT_NEEDED (DESIGN specifies the new parts; ux-reviewer verifies against it)
+
+SUPERSEDES:   # text of the approved specs that no longer holds once the named batch here is done
+  followup-1:
+    - "DESIGN.POINTS.points, formulas ess, provisional, share, apportioned, and BATCH_3 acceptance \"a confirmed run next to a pending one is provisional when the session has ...\" -> EVENING.ess_share and EVENING.provisional; new keys. sum_rule gets one edge case (BATCH_1)"
+    - "DESIGN.RECOMMENDED_SITE.score: the average is time-weighted; \"Avg income per hour\" -> \"Ratting ISK/h\"; the chip High/Medium/Low becomes CONFIDENCE; the text gains the ships (BATCH_2)"
+    - "DESIGN.RECOMMENDED_SITE.text \"2 sites are left out until all ESI data of their session is in.\" -> \"2 sites are left out until all ESI data of the sites flown together with them is in.\"; for one \"1 site is left out until all ESI data of the sites flown together with it is in.\" (BATCH_2)"
+    - "DESIGN.REACHABILITY.given_up_by_the_user \"number of all sessions ever (Q2; the Dashboard shows the number of the period)\" -> \"number of sessions, ever and in the period; the Dashboard shows the card Sites instead\" (BATCH_2)"
+    - "BATCH_5 edits and acceptance: \"the Sessions card small text becomes 11 completed sites · 6h 24m\", \"sessions, sites and Total ISK appear once each in the cards\" -> card Sites (BATCH_2)"
+    - "DESIGN.HISTORY: the column ISK/hr keeps its header, its values and its sort use the one basis, the dialog gains one ESS sentence, the row dicts of sessions and run_sessions gain two keys (BATCH_5)"
+    - "DESIGN.STATISTICS.labels Site Performance, BATCH_1 \"with the values Progression showed\" for that section, and Recent Personal Best \"bounty only\" (BATCH_6). Section order, number and ids stay"
+    - "DESIGN.REACHABILITY.table rows Dashboard cards, total duration, last 5 sessions, Site Performance (REACHABILITY here); \"The menu stays visible at 375px, so the counts are the same there\" -> except the rows PHONE changes (BATCH_7)"
+    - "DESIGN.REACHABILITY.table \"ISK/h per site, average and direction per site type, Total ISK per site | Dashboard chart | 0\" -> at 375px 0 clicks for the 10 newest sites and for average and direction, older sites with Data table 1 (BATCH_7)"
+    - "DESIGN.REACHABILITY.table \"gap to average, all-sites trend, bounty and loot split, escalation counted | Dashboard, one visible chip each | 1\" -> at 375px only escalation counted stays as it is; gap 0 clicks from the printed values, split per site with Data table 1, all-sites trend not offered (BATCH_7)"
+    - "DESIGN.STATISTICS.corp \"The moved sections show own data only, as they did on Progression\" -> except Site Performance, which shows the corp value of STATS_GRAPH.corp (BATCH_6)"
+    - "DESIGN.STATISTICS.corp_compare \"the same headings and texts\" -> plus the CONFIDENCE words beside every average ISK/h, in both places (BATCH_6)"
+    - "DESIGN.STATISTICS.labels, Ship Performance and Ship × Site \"every ISK column (Avg ISK/site, Avg ISK/h, Best site)\" -> the last column of the two own tables is named \"Best bounty, one site\", same value best_run, still bounty only (BATCH_6)"
+    - "BATCH_1 ISOLATION_TEST \"site_performance ... empty\" for user B -> only the all-ships entry with sites 0 and no types (BATCH_6)"
+    - "DESIGN.STATISTICS.milestones \"keep reading recent from /api/dashboard\" and \"labelled last 12 recorded sites, since the period switch does not change them\", and BATCH_1 acceptance \"Recent Milestones labelled last 12 recorded sites\" -> all milestones except Recent Personal Best, which follows the period switch and has its own source and caption; the label moves from the section to each of the other milestone cards (STATS_GRAPH.personal_best, BATCH_6)"
+  chart:
+    - "INTAKE \"the four metric cards and their numbers are unchanged\"; INTERVIEW A2 \"own metric name; the Ratting ISK/h card stays as it is\"; PANEL_TEXT \"Rat income ISK/h\" in h2, y_axis and README; RISKS R5 (BATCH_2, BATCH_3)"
+    - "MARKS type_average, average_value (mean of the dots) -> time-weighted; \"(few sites)\", COMPREHENSION K5 -> CONFIDENCE; SITE_COUNT, averages and the first three types count per selected ship (BATCH_3)"
+    - "MARKS.provisional \"a site whose share ... still depends on such a site of the same session\" -> \"a site whose share of ESS still depends on such a site of the same evening, or whose share of session-end loot or salvage depends on one of the same session\"; RISKS R9 \"its whole session hollow\" -> \"its whole evening\" (BATCH_3)"
+    - "TOOLTIP.site \"* estimated share of the session value\" -> CHART.tooltip; \"Another site of this session is waiting for ESI, so ...\" -> \"Another site flown together with this one is waiting for ESI, so the shares of ESS, session-end loot and salvage are not final. Not in the averages\"; it gains the ship and \"not entered\" (BATCH_3)"
+    - "CHIPS.types \"first three on at the start\", \"If none of the remembered types is in the period, the first three are on again\", \"empty only when the user switched every type off\", the localStorage key dash_site_types_<account id>, and the same cases in BATCH_1 and BATCH_2 acceptance -> CHART.types, decided per ship, under a new key (BATCH_3)"
+    - "MARKS.end_labels \"Haven avg 84M, rising\" and the 14 px distance; TOOLTIP.average \"Average of 12 sites, rising. The slope of the line shows the direction.\" -> CHART.end_label and CHART.average_tooltip with CONFIDENCE (BATCH_3)"
+    - "TEXT.summary \"best site\" in Chart as text -> \"best single site\", see CHART.best_words (BATCH_3)"
+    - "CHIPS.options_state and STRIP.heading gain the ship (BATCH_3)"
+    - "CORP.line, like_for_like, missing, explain and answers \"ok without rows\" -> per selected ship (BATCH_4)"
+    - "TEXT.mobile, and the phone part of BATCH_2, BATCH_3 and BATCH_5 acceptance -> bar list (BATCH_7)"
+    - "below 700px (BATCH_7): PANEL_TEXT.caption \"One dot = one site. The line joins the sites in order, ...\" -> PHONE.caption; STRIP.no_data \"#sessionChart and #totalIskPanel are always rendered and visible\" -> both rendered, #sessionChart not visible, #totalIskPanel visible without its bars; STRIP.note stands in #totalIskPanel as before; TOOLTIP and STRIP.link do not exist there; REACHABILITY \"each with 1 click on a chip that is visible\" -> only escalation and corp, the rest as in REACHABILITY here; COMPREHENSION K1, K5, K6 and K8 are met by PHONE.caption and the rows of PHONE.list"
+  not_changed: >-
+    old URLs; corp request rules; History dialog except the ESS sentence (HISTORY.dialog); Corp compare except the
+    CONFIDENCE words; and from 700px on also pauses, layout, smooth line, colours and shapes per type, strip bars,
+    escalation ring and stem. Below 700px PHONE applies
+
+INTAKE:
+  entry_points:
+    - "app.py: auto_match_ess 567-573, its callers sync_character 618-623 and api_end_session 1971-1973, session_performance 1215-1277, home 1392-1399, progression_site_performance 2012, progression_luck_stats 2031-2049, history_row_keys 2158, history 2203, history_csv 2259, history_runs_csv 2272, statistics_page 2292"
+    - "static/react/main.tsx: DashboardPage 28, RunCorpLine 53, HistoryPage 57, ShipPerformanceTable 66, ShipSiteTable 67, RecommendationPanel 68, corp tables 90-98, FitSiteSection 100, StatisticsPage 101"
+    - static/dashboard_beta.js and static/chart_math.js as the chart spec leaves them
+    - "static/tracker.js: siteStripHtml 181-201, corp row 271, fillCorpRefLine 568-577"
+  out_contracts:
+    - "GET / boot: perf keeps every key and gains summary (DESIGN.SUMMARY); escalation_by_site is new; own_ship_sites stays"
+    - "GET /statistics boot: site_performance changes from a list per site type to the by_ship list of DESIGN.SUMMARY, current_ship is new, luck_stats gains by_site"
+    - "GET /history: runs gain ratting_isk_hr, income, income_parts, provisional, income_note; sort=isk_hr sorts by it; each entry of run_sessions, and the same row dict in sessions, gains evening_sessions and evening_sites (HISTORY.evening_count); addresses and filters are unchanged"
+    - "GET /api/history/runs.csv: isk_per_hour changes its basis, four columns are added at the end, all others keep name, place and value"
+    - "/api/corp, /api/dashboard, every session and run endpoint and accounts.py are unchanged, except that ESI sync and POST /api/session/end match ESS as in EVENING.ess_match, with the new match_status value evening; an error in the matching still does not fail them; no schema change"
+  acceptance_oracles:
+    - each batch's acceptance line plus TEST_CMD under TEST_PASS_RULE
+    - "cross-cutting ONE_NUMBER: for the same ship, site type and period the card, the chart row, the Statistics bar and the table show the same ISK/h, and a dot equals its History row and CSV row"
+    - "cross-cutting: DESIGN.REACHABILITY, checked in BATCH_7"
+  dependencies: no new packages; test container and chromium as in followup-1
+  rollback: see ROLLBACK
+
+INTERVIEW:
+  source: run by the main session with the user after both older specs were approved; answers relayed to the planner
+  questions:
+    - id: D1
+      topic: scope
+      subtopic: Dashboard panels
+      q: Should Recent Runs and the Characters panel leave the Dashboard?
+      a: "\"nein\". Cards, chart and Recommended Site, plus these two panels"
+    - id: D2
+      topic: product_decision
+      subtopic: one ISK/h
+      q: One ISK/h or two, and what is in it?
+      a: >-
+        "Ratting ISK/h werte sollen Bounty + ESS + Loot + Salvage beinhalten. sofern ausgefüllt. Behalte also nur
+        eins"; "0 loot, heisst nicht eingetragen!"; "ohne loot, restliche ISK/h wird vom rest berechnet"
+      refs: [dashboard-isk-chart-redesign#3]
+      recheck: adapted
+      applies_when: from BATCH_2 on the card, from BATCH_3 on the chart; the basis of #3 stays, its second metric name ends
+    - id: D3
+      topic: product_decision
+      subtopic: escalations
+      q: How are escalations shown?
+      a: >-
+        "escalations is correct. daher will ich das beim graph mit toggle und die "drop" rate für escalations
+        ausrechnen". Switch not counted (default) or counted; rate = runs with an escalation / all runs of the site type
+    - id: D4
+      topic: product_decision
+      subtopic: ship and fits
+      q: How do different ships show, and what about fits?
+      a: >-
+        "fits sind dertzeit nur text, schiff is der wichtige faktor!"; "am ende wechselt man nicht viele schiffe
+        sondern 1-2 maximal ... der vergleich ist am ersten tag interessant, aber danach irrelevant". No colour per
+        ship; default ship of the most recent run; chip All ships; tick at a ship change; fits from ESI later (DF1)
+      refs: [dashboard-isk-chart-redesign#1, dashboard-isk-chart-redesign#2]
+      recheck: adapted
+      applies_when: the chart from BATCH_3 on, its corp average from BATCH_4 on
+    - id: D5
+      topic: product_decision
+      subtopic: sample size
+      q: How is the sample size shown?
+      a: "\"sampling size anzeigen 10 low confidence /20 medium confidence /40 high confidence\". Below 10 is \"too few\" and grey"
+      refs: [dashboard-isk-chart-redesign-followup-1#4]
+      recheck: adapted
+      applies_when: from BATCH_2 on; data and place of Recommended Site stay
+      note: "\"too few\" and grey below 10 was proposed by main and accepted in outline (log #11)"
+    - id: D6
+      topic: product_decision
+      subtopic: evenings, cards
+      q: Group runs automatically, a new group only after a pause of 30 minutes, and what replaces the session cards?
+      a: >-
+        "gute idee - zusammenfassen. ja ich will ISK/h nach der Site und beste Site sehen. Sessions als kontext ist
+        egal ... ich will wissen "Haven 65M/h"". The user asked the planner to recommend how to group
+      refs: [ux-trust-numbers-followup-1#2]
+      recheck: adapted
+      applies_when: grouping for display and for ESS only; no stored session is closed, merged or reopened
+    - id: D7
+      topic: outcome
+      subtopic: phones and tables
+      q: Phones, and tables for people who prefer them?
+      a: >-
+        "mobile - ja dann brauchen wir andere graphen (simpler) für mobiles"; "ein Link zur "Datentabelle" innerhalb
+        der platform ist nützlich"
+    - id: D8
+      topic: scope
+      subtopic: graphs on Statistics
+      q: Which graphs make sense for Statistics and corp?
+      a: >-
+        ISK/h per site type for the current ship, with corp when it has data ("corp muss einen referenz wert liefern
+        damit ich sehe wie gut ich im vergleich bin"). Ship against ship, income parts, scatter, ship classes: later
+      note: the choice of this graph and the list of later ones were proposed by main and accepted in outline (log #11)
+    - id: D9
+      topic: priority
+      q: Wenn nicht alles gleichzeitig fertig wird - was soll zuerst gebaut werden?
+      a: >-
+        "Zahlen + Dashboard + Chart" first (backend numbers, cards with Best site and Recommended Site, chart by
+        ship); then corp in the chart, History and CSV, the Statistics graph, phones
+  open_questions: []
+
+PRIORITY:
+  source: INTERVIEW D9
+  ranked:
+    - BATCH_1 numbers from the backend
+    - BATCH_2 cards, Recommended Site, Recent Runs
+    - BATCH_3 chart by ship
+    - BATCH_4 drop rate and corp per ship in the chart
+    - BATCH_5 History, CSV, data table link
+    - BATCH_6 graph on Statistics
+    - BATCH_7 phones, remaining confidence words, reachability walk
+
+DESIGN:
+  BASIS:
+    income: "Ratting ISK/h of a site = (bounty + ESS share + loot + salvage + rare drop) / time. Escalation is never in it, only in Total ISK and, by switch, in the chart"
+    not_entered: "loot or salvage of 0 adds nothing. The app stores 0 for both \"nothing\" and \"not filled in\" (app.py:1636-1697), so the text for 0 is always \"not entered\""
+    average: "sum of income / sum of time over confirmed sites with a time above 0 (confirmed = not provisional, followup-1). Not the mean of the single rates. n = the number of these sites"
+    label: "\"Ratting ISK/h\" for every value of this basis whose place has a name, except those in exceptions; explanation text \"Bounty + ESS + loot + salvage, escalations not counted\""
+    exceptions:
+      same_basis_other_name: >-
+        the History column keeps its header "ISK/hr" (README line 46 and tests/test_history_ledger_ui.py:93-124 name
+        it), its title says "Ratting ISK/h: Bounty + ESS + loot + salvage, escalations not counted"; the CSV column
+        keeps the name isk_per_hour
+      bounty_only: >-
+        because corp members share only bounty per pilot: Ship Performance, Ship × Site and Fit by Site, named so in the
+        subtitle of the section; the bounty-only bar of STATS_GRAPH and the corp values in chart and Statistics, named so
+        beside the value or in the subtitle. /history/corp keeps its names, "Avg ISK/h" beside "Total Bounty"
+        (main.tsx:93), and gains only the CONFIDENCE words. None of them is called Ratting ISK/h
+      tracker: the values of the Tracker page, bounty estimates that exist before ESS and loot do, keep their names
+    examples: numbers in example texts are the user's export of 2026-12-28 (bounty and escalation value, without ESS); corp numbers are invented
+  EVENING:   # D6, recommended: group when the page is read
+    word: "\"evening\" is only the word of this spec and the code. UI texts say \"flown together\", because the user's data also has groups in the morning"
+    rule: >-
+      ended sessions with completed runs, in the order of their first run start (then end, then id). A session belongs
+      to the evening so far when its first run starts less than 30 minutes after the LATEST run end of that evening,
+      which need not be the end of the session just before it (EVENING_GAP = 1800 s, one constant, one helper
+      same_evening). 30 minutes or more starts a new evening. A stored session is never split
+    overlap: >-
+      sessions can overlap, e.g. after two accounts were merged (accounts.py:289 moves sessions and runs as they are).
+      Wherever this spec takes one session or the newest one of an evening, it is the one with the latest end, and with
+      equal ends the one with the highest id
+    why: >-
+      existing runs are grouped at once, no migration, no new write, code alone takes it back. Reopening an ended session at
+      start was rejected: only ended sessions count on the Dashboard (app.py:1220), so its sites would vanish until
+      the next end, and ending writes loot, salvage and note anew (app.py:1970)
+    unchanged: open-session banner, session number, History dialog except the ESS sentence (HISTORY.dialog), Edit and Delete, Save and next site, today's cards of the Tracker
+    ess_match:   # one helper match_open_ess(c) replaces auto_match_ess
+      today: >-
+        app.py:567-573 looks only at the 8 newest ended sessions of the account, not at those around the payment,
+        and assigns when exactly one of them ended 0 to 4 hours before it. With one session per run several fit and
+        the payment stays open, until newer sessions push some out of the 8: then the last one left gets it, and
+        after that none. A payment inside a session never goes to that session, but can go to one that ended before.
+        It has no check of match_status, so a payment assigned by hand can be moved the same way
+      fit: >-
+        the unit is the evening, taken from all ended sessions of the account with a completed run, no LIMIT. An
+        evening fits when the payment lies between the start of its first run and 14400 seconds after its last
+        session end, both limits included. A session without a completed run belongs to no evening and never gets a payment
+      wait: >-
+        while a session is open and one of its runs, completed or active, started at or before the payment, the
+        payment stays open. It may belong to that session, so it is decided when the session ends
+      result: >-
+        exactly one evening fits - of its sessions that ended at or before the payment the one with the latest end
+        gets it; when none did, of its sessions whose first run had started by then the one with the latest end. Ties
+        go to the highest id in both cases (overlap). No evening or two and more - the payment stays open. So the
+        time of the sync does not change the result (A2). A payment matched before two accounts are merged keeps its session
+      status_value: >-
+        the UPDATE writes match_status 'evening', a new value next to 'auto', 'manual' and 'unassigned', so that
+        exactly these rows can be taken back (ROLLBACK). No code and no test reads match_status, and the column has no CHECK (app.py:220)
+      assigned_stays: >-
+        only payments with session_id NULL are read, and the UPDATE repeats that condition. So a payment that is
+        assigned, by hand (always with a session_id, app.py:2312) or automatically, never moves in any case. One
+        that is released again with an empty session_id (same line, "unassigned") is open and is matched at the next sync or session end
+      when: >-
+        once per sync after the journal loop, instead of once per payment (app.py:622), and once per session end
+        (app.py:1971-1973), inside the db() block that is there. Reads the open payments first and returns when
+        there are none; then sessions (ended and open) and their runs once each, only the needed columns
+      stored_payments: >-
+        both calls take ALL open payments stored for the account, not only those ESI still returns. So the first
+        sync or session end after the update matches the old ones under the same rule; no migration, no separate step
+      errors: >-
+        a payment or session with an unreadable date is skipped, the others go on. Any other error must not block
+        session end or sync, so both call sites run the matching inside SAVEPOINT ess_match: on an exception ROLLBACK
+        TO SAVEPOINT, print one line with the exception class only (print with flush as in accounts.py:179), then
+        RELEASE. All payments of that call stay open and the next sync or session end tries again; everything else
+        of the block is stored. If the rollback to the savepoint fails too (connection lost), that error goes on.
+        Not a bare except as today, because on Postgres it leaves the transaction aborted (A10)
+    ess_share: >-
+      ESS of a site = share of all ESS booked on the sessions of its evening: bounty of the site / bounty of the evening,
+      with the fallbacks of followup-1 DESIGN.POINTS.share over the evening. apportioned.ess is true only when the
+      evening has more than one completed run. Session-end loot and salvage stay with their own session
+    provisional: >-
+      true when the run is pending, or another completed run of its evening is pending and the evening has ESS, or
+      another completed run of its session is pending and the session has session-end loot or salvage
+  POINTS_NEW_KEYS: "started_at, evening (number, same for all sites of one evening), ship"
+  POINTS_HELPER: >-
+    one helper site_points builds the points from the rows of sessions, runs and ESS; session_performance, /history and
+    the CSV call it, so none of them has its own formula. It reads raw columns and never calls enrich(), whose json.loads
+    of participants_json is unguarded (app.py:1204). Each run is guarded on its own: an error in the ship lookup, e.g.
+    unreadable participants, means no ship; an empty or unreadable start or end means no point, and the run is left out of
+    evening and shares as app.py:1221 does today with an empty end. One bad run never stops the others
+  SHIP:
+    of_a_site: "from pilot_match: the ship of the account's main character (users.primary_character_id) when it took part and has one, else of the first participant with a recorded ship, else null. Same ship = same name without case"
+    current: ship of the newest site in the period that has one; none means All ships
+    chips: >-
+      one per ship by newest site, "Vargur (4)", and "All ships (11)", single choice with aria-pressed; the number is
+      n of BASIS.average. No chips when there is only one ship and every site has it, then only its name. Sites
+      without a ship are only in All ships, with "2 sites without a recorded ship"
+    no_average: >-   # the current or chosen ship has no confirmed site yet, e.g. right after a change of ship
+      it stays the current ship. Rate card: the dash, small "Vargur · 1 site waiting for ESI · all ships 39.7M/h"
+      (without the last part when all ships have none either). Best site: the dash, small "Vargur · 1 site waiting
+      for ESI". Chart first row: "Vargur, all site types: no average yet, 1 waiting for ESI"; its sites are hollow
+      dots. STATS_GRAPH: the type without a bar, "no average yet, 1 waiting for ESI". When nothing waits because
+      the sites have no time: "no site with a recorded time"
+    state: current ship at each opening from the menu, not stored; the 7 and 30 days links carry ship=, accepted only when it is a ship of the data, the server ignores it
+  SUMMARY:   # perf.summary, one helper used by / and /statistics
+    all: "total_isk and its six parts, seconds, sites, provisional, over all points of the period"
+    current_ship: name or null
+    by_ship: "list, first entry ship null = all ships, then each ship: ship, n, provisional, seconds, income, isk_hr, types [{anomaly, sites, n, provisional, seconds, income, isk_hr, avg_duration, best {isk_hr, run_id, ended_at}}]. The all-ships entry is always there, without data with sites 0, isk_hr null and no types"
+  CONFIDENCE:
+    words: "n under 10 \"too few\", 10 to 19 \"low confidence\", 20 to 39 \"medium confidence\", 40 and more \"high confidence\""
+    form: "always with the number, e.g. \"4 sites, too few\"; corp values use the corp runs, \"14 runs, low confidence\""
+    one_source: "function confidence(n) in main.tsx, also window.eveConfidence for dashboard_beta.js and tracker.js, which React loads after app.js (main.tsx:15 and 28)"
+    grey: >-
+      n under 10 is the normal case today. The value keeps its size and is drawn in #8db0c4 instead of the bright
+      colour, with the words in small text next to it; bars are outlined instead of filled; average lines are
+      fainter. No warning colour, no icon, never colour alone. One caption per panel: "Grey = fewer than 10 sites, the number can still move a lot."
+  CARDS:   # D2, D6; four cards stay
+    total: "Total ISK, all ships, with its breakdown, from summary.all"
+    rate: "\"Ratting ISK/h\", isk_hr of the current ship; small \"Vargur · 4 sites, too few · all ships 39.7M/h\"; title = explanation text. Without a ship: all ships"
+    sites: "\"Sites\", all sites of the period; small \"4h 28m\" and, when not zero, \"2 waiting for ESI\""
+    best: >-
+      "Best site", "Haven 58.9M/h" = the site type with the best AVERAGE for the current ship; small "Vargur · 4
+      sites, too few · best single site 68.1M/h". Types with n of 10 or more compete first; only when none has 10
+      do all types with n above 0 compete. Without data the dash and "No completed sites yet"
+  RECENT_RUNS: "last 5 evenings from the points: date and \"18:00 to 19:39\", \"4 sites\", ship names, Ratting ISK/h with CONFIDENCE, Total ISK breakdown, ESI badge; caption \"Sites less than 30 minutes apart are shown as one line.\""
+  RECOMMENDED: "average as in BASIS; chip \"5 sites, too few\"; when the 12 sites have more than one ship: \"Ships in these 12 sites: Vargur 4, Ishtar 8\""
+  CHART:   # changes to the chart spec
+    filter: dots, line, averages, SITE_COUNT, type chips, strip and corp follow the ship chip. Pauses are still found from all sites of the period
+    types: >-
+      which site types are on is remembered per ship, All ships has its own entry. New localStorage key
+      dash_ship_site_types_<account id> with {ship name in lower case, "" for All ships: [types]}. The key
+      dash_site_types_<account id> of the chart spec, a plain list, is no longer read or written, so neither version of
+      the code meets the form of the other. A value that is no such object counts as no entry. The chips are the
+      types of the selected ship in the period. No entry, or an entry of which no type is among them: the first three of that ship are on. An empty entry (every type switched off while this ship was
+      selected): empty chart with the text of the chart spec. Switching a type changes only the entry of the selected ship
+    text: "h2 \"Ratting ISK/h per site\", y-axis \"Ratting ISK/h\" (switch on: \"Ratting ISK/h + escalation\"), subtitle unchanged"
+    average: weighted by time as in BASIS; the sloped line is the least-squares line weighted by time, which runs through that average
+    row: "first line \"Vargur, all site types: 58.9M/h · 4 sites, too few\", over all types of the ship whatever type chips are on, so it equals the card while the escalation switch is off; then one line per selected type as before with CONFIDENCE"
+    end_label: >-
+      two lines, "Haven avg 58.9M/h, rising" and small "4 sites, too few"; from BATCH_4 on the corp label likewise, small
+      "14 runs, low confidence"; the all-sites trend with its number of sites. Labels keep 28 px distance instead of 14; the
+      order in which they are left out stays. Under 4 sites the line is flat and there is no direction word, in label, tooltip and text row
+    average_tooltip: "\"Average of 4 sites, too few, rising. The slope of the line shows the direction.\"; under 4 sites \"Average of 3 sites, too few.\""
+    best_words: >-
+      "Best site" means the site type with the best average. On the Dashboard it stands only on the card, and no column on
+      Statistics has that name: the two ship tables, where "Best site" is the highest bounty of one site today
+      (main.tsx:66, 67), call it "Best bounty, one site" from BATCH_6 on. The one site with the highest Ratting ISK/h is
+      "best single site" in the card small text, in Chart as text (of the selection), in siteTable and in personal_best
+    ship_tick: "only under All ships, where two visible neighbours have different ships: axis tick \"now Vargur\"; together with a pause one tick with both texts. No extra distance"
+    strip_heading: "\"Vargur: 221M of 358M\", both numbers Total ISK; with type chips off \"Selected sites: x of 358M\"; All ships and all types: the sum alone, equal to the card"
+    tooltip: "adds the ship; for 0 \"Loot: not entered\", \"Salvage: not entered\"; the star reads \"* estimated share: ESS over the sites flown together, session-end loot and salvage over the session\""
+  DROP_RATE:
+    rule: >-
+      progression_luck_stats is the one definition: completed runs of the period with a non-empty escalation_name /
+      all completed runs of the site type, any status, also Pending and Expired. It gains by_site {anomaly: {runs,
+      escalations, offered}}; offered is false for the 9 site types without an entry in ESCALATIONS, for which the
+      Tracker hides the field (tracker.js:632)
+    text: "\"Escalation 25%, 2 of 8 sites, too few, all ships\"; offered false and none recorded: \"no escalation offered for this site type\""
+    where: chart text row per selected type while the escalation switch is on; always in STATS_GRAPH and its table
+    difference: the runs of an open session count here and in the History card (all time), not in ISK/h; so its number of sites can be higher
+  CORP_PER_SHIP:
+    match: >-
+      by ship name without case, on both sides. The own rows of ship_site_performance have ship_key, ship and
+      anomaly but no ship_type_id (app.py:2071-2077); corp rows have ship and ship_type_id
+    line: rows of ship_sites for the selected ship, weighted by runs; All ships as in the chart spec
+    row: "\"Bounty only, per pilot: you ~59M/h (4 runs, too few), corp ~61M/h (14 runs, low confidence)\""
+    empty: >-
+      ship selected, corp has this site type only with other ships (the normal case today, one Golem entry): "No corp data
+      for your ship at this site type. All corp ships: ~61M/h (1 run, too few), bounty only, per pilot", the value
+      being the one All ships shows; text only, no line and no mark, because it is not your ship. Corp has nothing for the site
+      type: only the first sentence, under All ships "No corp data for this site type"
+  HISTORY:
+    cell: "column ISK/hr shows ratting_isk_hr, header and title as in BASIS.exceptions; under it small, only what is above 0: \"+2.1M ESS*, 1.0M loot\". Provisional: \"not final\". A site without a point: own values only, with the text of its cause (fallbacks)"
+    dialog: "when evening_sessions of this session is above 1 and it has ESS: \"ESS is booked here and shared over the 4 sites flown together.\", the 4 being its evening_sites"
+    evening_count: >-
+      run_sessions[id].evening_sessions and .evening_sites, the number of sessions and of points in the evening of that
+      session. The server counts both from the points of the whole account, which it has anyway, so sites on another run
+      page or removed by a filter are counted too. Both 0 when the session has no evening, then there is no sentence
+    fallbacks: >-
+      history_row_keys(r, points=None) and history_csv(rows, points=None), points = {run_id: point}. Without the
+      argument: exactly as today, isk_hr = bounty / time, and the four new CSV columns are empty. Both routes always
+      hand points over, with an entry for every completed run; a run that cannot get a point has the cause instead.
+      Then own values: income = bounty + loot + salvage + rare drop of the run, isk_hr = income / time, income_isk
+      filled, the three share columns empty. The four causes, key income_note in the History boot, the first that holds, and their texts -
+      open, only when the session has status active: "session still open, ESS missing";
+      no_session, session_id empty or no such session: "no session, ESS not included";
+      bad_end, ended session whose end is empty, unreadable or in the future (as skipped by app.py:1220 and 1227-1230):
+      "session end not valid, ESS not included";
+      bad_times, completed run whose start or end is empty or unreadable, in a session that ended validly (app.py:1221
+      leaves out an empty ended_at, _history_completed_runs still lists the run): "run times not valid, ESS not included".
+      Whatever the cause, a run whose start or end is empty or unreadable has no rate: the dash in the cell, 0 for the
+      sort, isk_per_hour empty, because with an empty end its time today counts up to now (app.py:1194).
+      An empty or unreadable session end (app.py:2222) and a run with unreadable participants (enrich, app.py:1204) already stop
+      the page /history today, the second also the Dashboard, not changed here; the CSV must stop at neither
+    csv: "isk_per_hour = income_isk / duration; new last columns ess_share_isk, session_loot_share_isk, session_salvage_share_isk, income_isk. total_isk stays as it is (without ESS and session-end values), README says so"
+  DATA_TABLE: >-
+    link "Data table" in the head of the chart panel: /history?ship=&site=&date_from=&date_to=&tzo=#runs. ship is
+    left out for All ships, site is set only when one type is on, date_from = local day of the first moment of the
+    period. The STATS_GRAPH link jumps to its table in the same section
+  STATS_GRAPH:   # inside section #sitePerformanceV3, heading Site Performance stays
+    graph: >-
+      ship chips (SHIP), then per site type, best first, one horizontal bar with name, "58.9M/h", CONFIDENCE and
+      DROP_RATE. Plain HTML and CSS. Scale from 0, one scale for all bars
+    corp: >-
+      only with a corp row for that ship and type, a thin second bar "Bounty only, per pilot: you ~59M/h" with a
+      green mark "Corp ~61M/h (14 runs, low confidence)", so the mark always stands on the same basis. Own value from
+      ship_site_performance. No row: CORP_PER_SHIP.empty as small text. Uses the page's one /api/corp answer;
+      loading or any answer but ok: no mark, one line below the graph with the text #corpCompare shows. Flag off: nothing
+    table: "replaces the cards, id siteTable: site type, sites with CONFIDENCE, Ratting ISK/h, avg income per site, avg duration, best single site, escalation rate, corp. Stacked under 700px as the ship tables"
+    personal_best: >-
+      Recent Personal Best = best single site of the period, all ships whatever ship chip is on, Ratting ISK/h. Source
+      is the /statistics boot, not recent from /api/dashboard - site_performance, first entry (ship null), the highest
+      best.isk_hr of its types; so it follows the 7/30 switch. Caption "best single site, last 30 days" or "last 7
+      days", from days of the boot. No such value: no card. The other milestones (Recent activity, Escalation Logged,
+      Rare Spawn) keep recent from /api/dashboard, the 12 newest runs by id (app.py:1328), and each carries
+      the caption "last 12 recorded sites"; the section itself no longer has this label, so it does not cover Recent Personal Best
+  PHONE:   # below 700px, by CSS; both forms are always in the page
+    list: >-
+      #siteList instead of #sessionChart and the strip bars: the 10 newest sites of the selection, each a plain row
+      with date, type marker and name, bar, "65.2M/h", "Total 17.5M", and with an escalation value "Total 167.5M,
+      incl. 150M escalation"; under All ships also the ship name after the site name, nothing when no ship is
+      recorded; provisional bars dashed with "waiting for ESI". Without sites or without a type it
+      shows the empty texts of the chart spec. Nothing needs hover or tap, there are no tooltips
+    caption: "\"One bar = one site, newest first. Dashed bars wait for ESI and are not in the averages.\" Instead of the caption with dots and line; subtitle stays"
+    total: "#totalIskPanel stays visible below the list with strip_heading, #totalIskValue and the note \"Not included: 3.2M ESS without a session\"; only its bars are hidden"
+    chips: ship, site types, Escalation and Corp average (as text row) stay; Gap to average, All-sites trend and Split total ISK are hidden
+    draw: the SVG is drawn only when its container has a width and again when it gets one (turning the phone)
+    statistics: the same bars without the green mark, corp as a text line
+  REACHABILITY:   # rows that replace or extend the table of followup-1; same rule, at most 3 clicks
+    - "Total ISK, Ratting ISK/h, Sites with total duration, Best site | Dashboard cards | 0"
+    - "last 5 evenings | Dashboard, Recent Runs | 0"
+    - "another ship or all ships | chart or Statistics, visible ship chip | 1, on Statistics 2"
+    - "drop rate per site type | Dashboard, Escalation chip | 1; Statistics | 1"
+    - "ISK/h per site type with corp and as table | Statistics, Site Performance | 1"
+    - "the numbers of the chart as a table | Dashboard, Data table | 1"
+    - "phones: ISK/h and total of the 10 newest sites, average and direction per type; gap = site value and average, both printed | Dashboard | 0"
+    - "phones: ESS and loot per site; sites older than the 10 newest | Data table | 1"
+    - "phones: all-sites trend not offered; the average of all sites of the ship is the first row of text | Dashboard | 0"
+    - "given up by the user (D6): number of sessions in the period, best session"
+
+SETUP:
+  - after the EXECUTION_ORDER gate stay on feat/dashboard-isk-chart; stop if files outside the last chart snapshot are modified
+  - test database container as in followup-1 SETUP; BASELINE = last green TEST_CMD of the chart spec, rerun if anything changed since
+TEST_CMD: &TEST_CMD >-
+  cd /home/zeno/projects/eve-ratting-tracker-fork && npm run build:frontend &&
+  { ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55433/tracker_test
+  .venv/bin/python -m pytest tests -q --ignore=tests/test_accounts.py;
+  ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55433/tracker_test
+  .venv/bin/python -m pytest tests/test_accounts.py -q; }
+TEST_RUNNER_NOTE: Playwright does not start inside subagents here. Main runs TEST_CMD and gives qa-tester the output to judge
+TEST_PASS_RULE: as in the chart spec, with KNOWN_FAILURES and FLAKY_SEEN of followup-1
+BROWSER_QA_BOOT: >-
+  as in the two older specs, plus account REAL_SHAPE: 11 sessions with one run each, Ishtar 7 (4 Haven, 3 Hub; the
+  third and fourth, both Hub, 6 minutes apart and so one evening, the other five alone), a
+  pause of 9 days, Vargur 4 Haven on one evening with gaps of 3, 1 and 22 minutes, so 7 evenings; 2 sold escalations at Haven, no
+  loot, one ESS payment 10 minutes after the last run; corp stub once with only one Golem row at Haven (1 run), once with a Vargur Haven
+  row. And account MANY: 45 Haven, 25 Hub, 12 of a third and 9 of a fourth type with one ship,
+  its best single site 10 days old and older than its 12 newest sites, some sites in the last 7 days. Never real SSO, never Sync ESI
+
+ASSUMPTIONS:
+  A1: "VERIFIED app.py:1125-1185 combined_bounty is built only from bounty_prizes; ESS goes to ess_events (app.py:620-622). The CSV has no ESS and no session-end loot (app.py:2259-2270). So \"ESS is in combined_bounty\" is wrong and BASIS adds it"
+  A2: "VERIFIED app.py:567-573, also by running the function on the user's evening of 27 December: 4 fits stay open; with 7 newer sessions only session 17 is seen and gets the payment, with 8 none; a payment assigned by hand moved to another session after 7 newer ones. The new rule was run as a prototype outside the app: every ESS case of BATCH_1 acceptance that depends only on times gives the stated result, and in 20000 random histories, and in 20000 more with overlapping sessions, no earlier sync gave another result than the last one, nor did the order in which the rows are read. UNVERIFIED how many payments are open in production"
+  A3: "VERIFIED app.py:2031-2049 the drop rate rule exists for all site types together; the server drops status and value without a name (app.py:1636-1697), so a non-empty name is the only sign of an escalation"
+  A4: "VERIFIED app.py ANOMALIES has 32 types, ESCALATIONS lists for 23"
+  A5: "VERIFIED app.py:963-980 corp ship_sites rows carry ship_type_id, ship, site, pilots, runs; bounty only"
+  A6: "VERIFIED tests - history_csv and history_row_keys are called without points in tests/test_history_ledger.py:221-255, 891-899. Both get an optional argument, so these tests stay"
+  A7: "VERIFIED contrast of #8db0c4 on the panel colours #041522 and #062033 is 8.0 and 7.2"
+  A8: "CHOSEN rare drops stay inside loot, as confirmed in dashboard-isk-chart-redesign#5, though D2 does not repeat them"
+  A9: "CHOSEN the card follows the current ship, because only then card and chart show the same number at the start"
+  A10: "READ, not run (test container was down): psycopg _commit_gen sends COMMIT also after a failed statement, and Postgres answers that with a rollback. So today a swallowed SQL error at session end (app.py:1971-1973) could answer ok with nothing stored. The SAVEPOINT of EVENING.ess_match.errors avoids that. On SQLite it was run in a prototype with BEGIN IMMEDIATE as in app.py: the half-done matching was gone, the rest of the block stored. On Postgres BATCH_1 tests it"
+  A11: "VERIFIED no test calls auto_match_ess by name; tests/test_income_regressions.py:66-76 ends a session with a completed run and one payment, which still matches"
+
+RISKS:
+  R1: "the number on the card changes for everybody (basis, only confirmed sites, current ship). README and the card title say what it is"
+  R2: "changing the main character can change the ship of older multi-character sites. Accepted; the stored runs do not change"
+  R3: "match_open_ess writes: payments that were open get a session, old ones too, so totals of past periods can rise. Only for the own account and only when one single evening fits. No page can correct a wrong one (POST /ess/{eid}/assign has no caller in the UI), so doubt always means open: a payment that two evenings could have earned stays open for good and is missing in ISK/h; the chart names the sum as Not included. Left over: a payment for a site that was never recorded in the app goes to the evening within reach, as today. Deleting the session frees its payments, as today; ROLLBACK has the undo for all"
+  R4: "when the 7 or 30 day limit falls inside an evening, the sum of the points can differ from perf.total_isk by the ESS share of the sites outside. All visible totals come from the points, so no two of them differ"
+  R5: "a type with 9 sites at 60M is not Best site while another has 10 at 30M. That is the point of the sample rule; the row and the graph show both"
+  R6: "the data table can have a few more rows than the chart: the whole first day, sites of an open session, a second pilot's ship of that name. The link title says so"
+  R7: "users of the CSV see another isk_per_hour. The new columns make it recomputable, bounty_isk is unchanged"
+  R8: "Recommended Site mixes ships after a change of ship. The user chose the last 12 sites; the panel names the ships"
+  R9: "an escalation ticked without choosing its name is stored as none (tracker.js:602, app.py:1645), so the drop rate can be too low. Not changed here"
+  R10: "parts of the chart spec are built and then changed (few sites, mean, metric name). Accepted, because the approved specs stay as they are"
+
+batches:
+  BATCH_1:
+    title: one set of numbers from the backend
+    files: [app.py, NEW:tests/test_site_points.py, tests/test_income_regressions.py]
+    edits:
+      - "session_performance: points for all time from the helper DESIGN.POINTS_HELPER, then cut to the period; new keys, evening, ESS share per DESIGN.EVENING; summary per DESIGN.SUMMARY"
+      - match_open_ess per EVENING.ess_match instead of auto_match_ess, at both call sites
+      - progression_luck_stats by_site; escalation_by_site in the boot of /
+    TESTS: >-
+      tests/test_site_points.py where neighbours are now one evening (ESS share, provisional, apportioned), and where
+      the keys of a point are compared as a whole (POINTS_NEW_KEYS)
+    acceptance: >-
+      sessions 29:59 minutes apart are one evening, 30:00 are two, a long session is never split; overlapping sessions
+      18:00-20:00 and 18:30-20:30 are one evening, payment 19:00 goes to the second, 20:10 to the first, 21:00 to the
+      second, and with equal ends to the higher id; a session that starts 20 minutes after a long one ended belongs to its evening
+      although a shorter one inside it ended earlier; a payment 10
+      minutes after four one-run sessions of one evening goes to the newest and is shared over the four sites by
+      bounty, also when 12 newer sessions exist and the payment has been open for weeks; with two evenings inside 4
+      hours it stays open, also when the later evening has 9 sessions. Payment inside a later evening, with evening A
+      of 17:00-17:20 and 17:25-17:45 - B of 19:00-19:40 and 19:45-20:10, payment 19:30, stays open; B one session
+      19:00-21:00, payment 20:30, stays open; A of four short sessions 16:00 to 17:20, B of 18:00-18:25 and
+      18:27-18:50, payment 18:20, stays open; only one session 18:00-21:00, payment 20:00, goes to that session.
+      A sync while B is still open leaves the payment of 19:30 open, and after the session end the result is the
+      same as without that sync; a payment of 17:50 synced while B is open goes to the second session of A; exactly
+      4 hours after the end fits, 1 second more does not. A session without runs never gets one, neither
+      as the only one nor beside a real one; a payment assigned by hand to the earlier evening stays manual and in
+      place after 7 newer sessions, a sync and a session end; an automatic one does not move either; a released one
+      is matched again; rows of the new rule carry match_status evening and the ROLLBACK statement frees exactly
+      these; a sync with 50 ESS payments reads sessions and runs once; a broken date skips one payment only; with an
+      SQL error after the first UPDATE of the matching, session end and sync answer as usual and store all their
+      other values, no payment is assigned, and the next session end matches them, on SQLite and Postgres; the sum of
+      all totals equals perf.total_isk within 1 ISK for 7 and 30 days except in the case of R4, which has its own
+      test; averages are income / time over confirmed sites; the ship is the main character's, else the first
+      recorded, else null; the helper called alone with one run whose participants are "{not json", "" or "5" gives this
+      run a point without a ship, with one run whose end is empty no point, and all other points as without that run;
+      by_site matches the total of luck_stats, counts Pending and Expired and marks the 9 types;
+      a second user's sites, payments and sessions change nothing; existing session_performance keys and tests are unchanged
+    depends_on: []
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "DESIGN BASIS, EVENING, SHIP.of_a_site, SUMMARY, DROP_RATE.rule; SQLite and Postgres"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after, FOCUS: "user_id filter on every query and on the ESS write"}
+      code-reviewer: {WHEN: after}
+  BATCH_2:
+    title: cards, Recommended Site and Recent Runs
+    files: [static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html, README.md, tests/test_tracker_ui.py, tests/test_trust_ui.py, tests/test_routes_nav.py]
+    edits:
+      - confidence() and its style, CARDS, RECOMMENDED, RECENT_RUNS
+      - README lines 42, 44 and 86 - one Ratting ISK/h with its parts, evenings, Best site
+    TESTS: >-
+      test_tracker_ui.py:390-399 ("Bounty + ESS only"); test_trust_ui.py:754 (Best Ratting ISK/h); test_trust_ui.py:165-175,
+      256-301 and 345 (a recent row is now an evening, no longer perf.rows[-1]); in test_routes_nav.py the tests of
+      followup-1 for the cards walk, the Sessions card text "11 completed sites · 6h 24m" and Recommended Site
+      (chip High/Medium/Low, "Avg income per hour", the text "... until all ESI data of their session is in", and the
+      winner where it depends on the mean of the rates)
+    acceptance: >-
+      with REAL_SHAPE the cards read Total ISK, Ratting ISK/h for Vargur with "4 sites, too few" and all ships
+      below, Sites 11, and "Haven" with its average, ship, n and best single site; loot typed on one run raises its
+      rate, an escalation does not; without a recorded ship the cards show all ships; when the only Vargur site still waits
+      for ESI the cards show the dash and the texts of SHIP.no_average, with the all-ships rate, and never 0 or NaN; with MANY the 9-site type is
+      never Best site; labels at 9, 10, 19, 20, 39 and 40 are right; Recent Runs shows 7 lines cut to 5, the newest
+      with 4 sites, and its breakdown adds up; Recommended Site names both ships and never says high or medium;
+      grey values are readable and carry the words; the Characters panel is still there
+    depends_on: [BATCH_1]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: "VERIFY against CARDS, CONFIDENCE.grey and RECENT_RUNS with REAL_SHAPE"}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT}
+  BATCH_3:
+    title: chart by ship, one metric name
+    files: [static/dashboard_beta.js, NEW:static/chart_math.js, NEW:tests/chart_math.test.mjs, NEW:tests/test_site_chart_ui.py, static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html, README.md, tests/test_tracker_ui.py, tests/test_trust_ui.py]
+    edits:
+      - ship chips, ship tick, ship in the period links, CHART.types, text, average, row, strip_heading and tooltip
+      - README - the second metric name of the chart spec goes
+    TESTS: >-
+      tests of the chart spec that name "Rat income", "(few sites)", the mean of the dots, a sum over all ships, the
+      session wording of the tooltip, the stored list of types, the label distance of 14 px (now 28, node test of chart
+      BATCH_1), the text of end label or average tooltip, "best site" in Chart as text, or the exact address of the 7
+      and 30 days links (now with ship=); the heading in test_tracker_ui.py:390-399 and test_trust_ui.py:755
+    acceptance: >-
+      node tests: weighted average and weighted trend run through the same value, also with one site; the ship filter
+      changes n, first three types and strip but no pause; a ship tick only under All ships, merged with a pause. UI
+      with REAL_SHAPE: opens with Vargur, 4 dots, first row equal to the card digit for digit; All ships gives 11
+      dots and one tick "9 days later" with "now Vargur"; 7 and 30 days keep ship=, an unknown or markup value
+      gives the current ship and is never rendered; an account with one ship has no ship chips; types per ship: with
+      Ishtar chosen, Haven switched off and Hub left on, a reload opens Vargur with Haven on and 4 dots, and Ishtar
+      still has only Hub on; every type of Vargur switched off gives the empty text for Vargur only, also after a
+      reload; a broken value or a plain list under the new key, or only the old key, gives the first three; a ship with
+      one waiting site shows one hollow dot and "no average yet, 1 waiting for ESI"; the tooltip says "not
+      entered" for 0 and the value otherwise; end label, average tooltip and text row carry the number of sites and
+      the word, with 3 sites no direction word; labels do not overlap; Chart as text says "best single site", and
+      on the Dashboard "Best site" stands only on the card; "Rat income" appears nowhere in the app or README
+    depends_on: [BATCH_2]
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "chart_math: weighted average and trend, ship filter, ship tick, types per ship"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: VERIFY against DESIGN.CHART and SHIP}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT}
+  BATCH_4:
+    title: drop rate and corp per ship in the chart
+    files: [static/dashboard_beta.js, NEW:static/chart_math.js, NEW:tests/chart_math.test.mjs, NEW:tests/test_site_chart_ui.py, static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html]
+    edits:
+      - DROP_RATE in the text row while the switch is on; CORP_PER_SHIP
+    TESTS: >-
+      tests/test_site_chart_ui.py and tests/chart_math.test.mjs, tests of chart BATCH_4 and BATCH_5 only where they compare
+      the corp label "Corp Haven ~61M, bounty only" (now with runs and CONFIDENCE), the row "Bounty only, per pilot: you
+      ~58M, corp ~61M", the texts of "ok without rows" and "no corp data", a corp value over all ships while one ship is
+      chosen, or the whole text row while the escalation switch is on (now with the drop rate)
+    acceptance: >-
+      switch off: no drop rate in the row; on: "25%, 2 of 8 sites" for Haven whichever ship is chosen, "0%, 0 of 3
+      sites" for Hub, the fixed text for a type without offered escalations; with only the Golem row and Vargur chosen
+      Haven shows "No corp data for your ship at this site type" with the all-ships value, "1 run, too few" and "bounty
+      only, per pilot", no line, and the same value as under All ships; with Ishtar chosen Hub shows only the first
+      sentence, and under All ships Hub shows "No corp data for this site type"; with a Vargur row line and like-for-like row use only it, also when the case of the name differs; All ships uses all rows; both sides show runs and CONFIDENCE; the request rules of the chart spec still hold
+    depends_on: [BATCH_3]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after, FOCUS: "corp and ship names only as text, no new corp data"}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: VERIFY against DROP_RATE and CORP_PER_SHIP}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT}
+  BATCH_5:
+    title: History and CSV on the same basis, data table link
+    files: [app.py, static/react/main.tsx, static/react/app.js, static/app.css, static/dashboard_beta.js, templates/react.html, README.md, tests/test_history_ledger.py, tests/test_history_ledger_ui.py, tests/test_trust_ui.py, NEW:tests/test_site_chart_ui.py]
+    edits:
+      - history and history_runs_csv hand the points of POINTS_HELPER to history_row_keys and history_csv; the CSV route also loads the own sessions and ESS, inside one db() block, the writing stays outside
+      - "the CSV route builds the sort keys with the points, {run id: history_row_keys(r, points)} for all its runs, and passes them as keys to filter_sort_history_runs, as /history does with hkeys (app.py:2229-2230). Today it passes none (app.py:2278), and app.py:2173 would then build them without points, so sort=isk_hr would sort by bounty only"
+      - HISTORY cell, dialog and evening_count; RunCorpLine with CONFIDENCE; DATA_TABLE link of the chart
+      - README line 46 (ISK/hr there is the Ratting ISK/h) and 47 (basis and new columns of the CSV)
+    TESTS: >-
+      test_history_ledger.py:647-651 (header plus 4 columns), 905-909 (the last three columns; the two are still directly
+      before total_isk, the four new ones follow) and 756 (a rare drop of 2M now counts, 6000000 becomes
+      10000000); test_trust_ui.py:694-711 only if the run count text is compared exactly. test_history_ledger_ui.py
+      keeps finding the column by "ISK/hr"
+    acceptance: >-
+      for every site of REAL_SHAPE the dot, the History row and the CSV row show the same ISK/h; sorting by ISK/hr
+      follows it, also in the CSV: new test in test_history_ledger.py with runs whose order by bounty alone is another
+      one than with loot and ESS, runs.csv?sort=isk_hr with dir=asc and dir=desc has isk_per_hour in order and the
+      same run ids in the same order as /history; bounty_isk and total_isk are unchanged; income_isk / duration gives isk_per_hour; a run of an open
+      session shows its own values and "session still open, ESS missing", and its CSV row has income_isk but empty
+      shares; a run without a session and one whose ended session ends in the future show their own texts and never
+      that one; a completed run without an end inside an ended session is listed with "run times not valid, ESS not
+      included", a dash and an empty isk_per_hour, and the shares of its neighbours are as without it; the CSV answers
+      with status 200 also with an unreadable session end and with runs inside an ENDED session whose participants are
+      "{not json", "" or "5", and those rows have their shares; the dialog has the ESS sentence only for a
+      session with ESS in an evening of several sessions and is otherwise as before; its number of sites is right also
+      when part of the evening is on another run page or filtered out; both functions
+      without points give today's values (existing direct tests); the link opens History filtered to the ship and period, with one
+      type on also to the type, with the ship name encoded; a second user's ESS never appears; CSV text cells are guarded as before
+    depends_on: [BATCH_3]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after, FOCUS: "user_id filter of the two new CSV queries, formula guard, encoded link"}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: VERIFY against HISTORY and DATA_TABLE}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT}
+  BATCH_6:
+    title: graph ISK/h per site type on Statistics
+    files: [app.py, static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html, README.md, tests/test_routes_nav.py, tests/test_ship_tracking.py, tests/test_corp_ui.py, tests/test_stats_wave_ui.py, tests/test_accounts.py]
+    edits:
+      - "/statistics boot from the summary helper; progression_site_performance goes when nothing calls it"
+      - STATS_GRAPH with table and personal_best; CONFIDENCE in the ship, fit and corp tables, own and corp
+      - "own Ship Performance and Ship × Site tables (main.tsx:66, 67): column \"Best site\" becomes \"Best bounty, one site\", header and data-label, value best_run unchanged; README line 69 \"best site by ship\" becomes \"best bounty of one site by ship\""
+    TESTS: >-
+      test_ship_tracking.py:1385-1397 (key kept, new shape); tests of followup-1 that read the Site Performance cards or
+      the bounty-only text of Recent Personal Best; the followup-1 test of the label "last 12 recorded sites" on Recent
+      Milestones (now a caption on each card but Recent Personal Best); test_accounts.py, the isolation test of followup-1 BATCH_1 only for
+      site_performance (now the all-ships entry with sites 0 and no types). No test at 945959a names the column "Best site"
+    acceptance: >-
+      the section opens with the current ship, best type first, and bar, table, Dashboard card and chart row show the same
+      number; every average ISK/h on the page has its count and word, corp values with corp runs; /history/corp shows the
+      same words and is otherwise as before; no column on the page is named "Best site", and the two ship tables show the
+      same values as before under "Best bounty, one site"; with MANY (91 sites, the best single site 10 days old and not
+      among the 12 newest) Recent Personal Best shows that site's Ratting ISK/h with "best single site, last 30 days",
+      and after the switch to 7 days the best of these 7 days with "best single site, last 7 days", while the other
+      milestones stay the same with "last 12 recorded sites"; Haven shows "25%, 2 of 8
+      sites"; with a corp row the bounty-only bar and the green mark are there with both counts, with only
+      another ship's row the text with the all-ships value and no mark; a ship with one waiting site shows the text of
+      SHIP.no_average and no bar; not verified, no player corp, error and flag off show no mark; still one /api/corp request per page; the
+      link Data table moves to the table; user B sees nothing of user A; no sideways slider at 375, 768, 1024 and 1440
+    depends_on: [BATCH_2, BATCH_4]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after, FOCUS: "boot holds own rows only, corp names as text"}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: "VERIFY against STATS_GRAPH and CONFIDENCE with REAL_SHAPE and MANY"}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT}
+  BATCH_7:
+    title: phones, Tracker words, reachability walk
+    files: [static/dashboard_beta.js, static/tracker.js, static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html, NEW:tests/test_site_chart_ui.py, tests/test_routes_nav.py, tests/test_trust_ui.py, tests/test_stats_wave_ui.py]
+    edits:
+      - PHONE for the Dashboard and Statistics
+      - "tracker.js - CONFIDENCE beside the ISK averages of the start strip, the pace card and the completion dialog, own estimate and corp; times stay as they are"
+      - "tracker.js:606, loot hint of the completion dialog: \"Added to this site's total (Bounty ISK/h is not affected).\" becomes \"Added to this site's total and counted in Ratting ISK/h (Bounty ISK/h is not affected).\"; the rest of the hint stays. No test at 945959a quotes it"
+      - test_routes_nav.py - the walk of followup-1 follows DESIGN.REACHABILITY here
+    TESTS: >-
+      test_stats_wave_ui.py:352 and test_trust_ui.py:641-726 only where the run count text is compared exactly; tests of
+      the chart spec that expect chart, strip bars, caption or the three chips at 375px; tests of BATCH_6 that expect the
+      green mark at 375px; the walk in test_routes_nav.py
+    acceptance: >-
+      at 375px the chart and the strip bars are not visible, the sum, strip heading and Not included note are; the
+      list opens with the 4 Vargur sites, All ships gives the 10 newest of 11, each with its ship name; the rows show value and total as text, a site with an escalation names it, and follow ship, type and escalation chips;
+      the caption speaks of bars, not of dots or a line; an account without sites shows the empty text and 0 ISK; the
+      chips Gap to average, All-sites trend and Split total ISK are not there; the first row of text equals the card;
+      Data table is one tap away; turning to 900px shows a
+      correct chart; no page scrolls sideways at 375px; the Tracker lines show count and word, also below 10; the
+      loot hint of the completion dialog says that loot counts in Ratting ISK/h; every
+      REACHABILITY row here and every other row of followup-1 holds with its clicks at 1440px, and at 375px except the
+      rows PHONE changes, for which the rows marked phones hold
+    depends_on: [BATCH_5, BATCH_6]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after}
+      ux-reviewer: {WHEN: after, MODE: "VERIFY against PHONE and REACHABILITY at 375px"}
+      browser-qa: {WHEN: after code review, BOOT: BROWSER_QA_BOOT, TASKS: "walk every REACHABILITY row from /, count the clicks, at 1440px and at 375px; at 375px the rows marked phones replace those PHONE changes"}
+
+ROLLBACK:
+  - "no migration. The only new stored effect is ess_events.session_id with match_status evening; the old code reads such a row like any assigned payment"
+  - "undo of the ESS matching, one statement, for all accounts, on a real database only when the user asks for it: UPDATE ess_events SET session_id=NULL,match_status='unassigned' WHERE match_status='evening'. Payments with auto or manual are not touched. Restore the old code first, else the next sync matches them again"
+  - "one batch back: git restore --source=refs/isk-chart/f2-after-BATCH_<n-1> --worktree -- . and delete files the batch created"
+  - "this spec only: the same with refs/isk-chart/f2-after-BATCH_0, which keeps the two older specs"
+
+OUT_OF_SCOPE:
+  - "DF1: product-debt: ship fits from ESI assets (needs the new scope esi-assets.read_assets.v1 and every pilot to log in again; that location_flag slots plus the ship item_id are enough is UNVERIFIED); own future plan"
+  - "DF2: product-debt: graph ship against ship (1 to 2 ships per pilot)"
+  - "DF3: product-debt: graph of the income parts on Statistics (loot is rarely entered)"
+  - "DF4: product-debt: scatter of duration against ISK/h (11 points today)"
+  - "DF5: product-debt: corp comparison by ship class (no mapping from ship to class in the code)"
+  - "DF6: tech-debt: push, production rebuild and deploy of this plan's work (user must ask per turn)"
+
+checklist:
+  - '- [x] BATCH_1: one set of numbers from the backend, evenings, ESS match, drop rate per type (TDD, security review)'
+  - '- [x] BATCH_2: cards, Recommended Site and Recent Runs with confidence'
+  - '- [x] BATCH_3: chart by ship, one metric name'
+  - '- [x] BATCH_4: drop rate and corp per ship in the chart'
+  - '- [x] BATCH_5: History and CSV on the same basis, data table link'
+  - '- [x] BATCH_6: graph ISK/h per site type on Statistics'
+  - '- [x] BATCH_7: phones, Tracker words, reachability walk'
+
+# CRITIQUE-LOG
+# R1 HAS_CRITICAL C1 ESS matching saw only the 8 newest sessions, moved payments assigned by hand, false "No backfill" -> EVENING.ess_match rewritten (fits by time, no LIMIT, session without runs is no fit, assigned payments never move, all stored open payments matched, one read per call, SQL errors not swallowed), A2, A10, A11, R3, BATCH_1 acceptance; C2 SUPERSEDES incomplete -> five passages added with new wording (MARKS.provisional, TOOLTIP.site, RECOMMENDED_SITE.text, CHIPS.types, given_up_by_the_user), site types remembered per ship in CHART.types with test
+# FIXED R1 M1 SHIP.no_average, BATCH_2, BATCH_3 and BATCH_6 acceptance; M2 CORP_PER_SHIP.empty shows the all-ships corp value, labelled; M3 INTERVIEW D9 and PRIORITY hold the user's answer, CONFIRM_AT_PRESENTATION removed
+# FIXED R1 m1 REAL_SHAPE third and fourth session one evening; m2 match by ship name, ship_type_id left out of the new keys; m3 example numbers on one basis; m4 log #11 and INTERVIEW notes D5, D8; m5 HISTORY.fallbacks; m6 part of C1
+# R2 HAS_CRITICAL C1 a payment inside a later evening was booked on the earlier one, for good -> EVENING.ess_match fit, wait and result: the evening is the unit, from its first run to 4 hours after its last end, one fitting evening or open, an open session begun before the payment makes it wait; R3, A2 and BATCH_1 acceptance with the critic's cases; C2 contradictions -> BATCH_7 acceptance and tasks except the rows PHONE changes, REACHABILITY rows for phones, SUPERSEDES for followup-1 REACHABILITY rows; History dialog except the ESS sentence in not_changed and EVENING.unchanged; BATCH_4 Hub with Ishtar chosen and under All ships; same kind found and fixed: Corp compare gains the CONFIDENCE words
+# FIXED R2 M1 match_status evening and one-line undo in ROLLBACK; M2 SUPERSEDES for own data only, phone visibility and chips, note, caption, end label, tooltip, best site, with CHART.end_label, average_tooltip, best_words and PHONE.list, caption, total
+# FIXED R2 m1 SAVEPOINT around the matching at both call sites, with test on SQLite and Postgres; m2 new key dash_ship_site_types_<account id>; m3 income_note with three causes and texts; m4 released payment in assigned_stays; line reference app.py:1220
+# R3 HAS_CRITICAL C1 two sentences claimed more than the plan does: "Best site" only on the card, though both own ship tables have a column of that name, and "Ratting ISK/h everywhere", though History keeps ISK/hr -> claim limited to the Dashboard in CHART.best_words and BATCH_3 acceptance, column renamed "Best bounty, one site" in BATCH_6 with SUPERSEDES entry and README line 69 (no test at 945959a names it); BASIS.label and BASIS.exceptions name every other label, History header stays ISK/hr as its tests and README line 46 have it; same kind found and fixed: GOAL, "every average" -> "every average ISK/h"
+# FIXED R3 M1 TESTS of all seven batches scanned: BATCH_3 label distance 28 px, end label, average tooltip, best site in text, period links; BATCH_4 has a TESTS line; BATCH_1 evening flags and point keys; BATCH_2 followup-1 tests of cards and Recommended Site; BATCH_5 test_history_ledger.py:905-909; BATCH_6 test_accounts.py isolation test, with file and SUPERSEDES entry; BATCH_7 green mark at 375px
+# FIXED R3 m1 fourth cause bad_times without a rate, DESIGN.POINTS_HELPER guards each run and never calls enrich, malformed participants inside an ended session in BATCH_1 and BATCH_5 acceptance; m2 EVENING.overlap and result: latest run end so far, ties to the latest end, then the highest id, prototype rerun with overlapping sessions (A2); m3 evening_sessions and evening_sites in run_sessions, counted from all points of the account; m4 ship name in the phone rows under All ships
+# R4 HAS_CRITICAL C1 Recent Personal Best was defined per period here, while followup-1 keeps all milestones on the 12 newest runs under one label -> SUPERSEDES entry for DESIGN.STATISTICS.milestones and BATCH_1 acceptance; STATS_GRAPH.personal_best names its source (boot of /statistics, site_performance, all-ships entry, best) and its own caption per 7 or 30 days, the other milestones carry "last 12 recorded sites" each; BATCH_6 TESTS and acceptance with MANY, whose best site is now older than its 12 newest
+# FIXED R4 m1 the CSV route passes sort keys built with the points to filter_sort_history_runs, with a test, in BATCH_5
+# FIXED R4 m2 loot hint of the completion dialog, tracker.js:606, in BATCH_7 edits and acceptance
+# R4 WAIVED-BY-USER HASH=e18a7d02e287a684fc020e01ab171f7d4c6c58f14c67270d85f717654fed3be2

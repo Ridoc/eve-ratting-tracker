@@ -122,7 +122,6 @@ def test_corp_compare_shows_pilot_and_all_pilots_rows_excludes_own(page, test_ap
     )
     stub_corp(page, body)
     goto_statistics(page, days=30)
-    page.click("#fitSiteCorpBtn")
     table = page.locator(".fit-site-section .table-wrap")
     expect(table).to_contain_text("Corp Mate")
     expect(table).to_contain_text("Corp · all pilots")
@@ -133,9 +132,7 @@ def test_corp_compare_shows_pilot_and_all_pilots_rows_excludes_own(page, test_ap
 def test_corp_compare_unavailable_state(page, test_app):
     stub_corp(page, corp_body("unverified"))
     goto_statistics(page)
-    page.click("#fitSiteCorpBtn")
-    expect(page.locator(".fit-site-corp")).to_contain_text("Corp comparison unavailable")
-    expect(page.locator(".fit-site-corp")).to_contain_text("couldn't verify your corporation")
+    expect(page.locator("#corpCompare")).to_contain_text("Couldn't verify your corporation")
 
 
 def test_corp_compare_network_error_allows_retry(page, test_app):
@@ -143,20 +140,21 @@ def test_corp_compare_network_error_allows_retry(page, test_app):
 
     def handler(route):
         attempts["n"] += 1
-        if attempts["n"] == 1:
+        if attempts["n"] <= 2:
             route.abort()
         else:
             route.fulfill(status=200, content_type="application/json", body=json.dumps(corp_body("unverified")))
 
     page.route("**/api/corp*", handler)
     goto_statistics(page)
-    page.click("#fitSiteCorpBtn")
-    expect(page.locator(".fit-site-corp")).to_contain_text("Couldn't load corp data")
-    btn = page.locator("#fitSiteCorpBtn")
-    expect(btn).to_have_text("Retry")
+    corp_section = page.locator("#corpCompare")
+    expect(corp_section).to_contain_text("Couldn't load corp activity")
+    btn = corp_section.locator("button", has_text="Retry")
     btn.click()
-    expect(page.locator(".fit-site-corp")).to_contain_text("couldn't verify your corporation")
-    assert attempts["n"] == 2
+    expect(corp_section).to_contain_text("Couldn't load corp activity")
+    btn.click()
+    expect(corp_section).to_contain_text("Couldn't verify your corporation")
+    assert attempts["n"] == 3
 
 
 def test_corp_data_xss_renders_as_text(page, test_app):
@@ -175,7 +173,6 @@ def test_corp_data_xss_renders_as_text(page, test_app):
     )
     stub_corp(page, body)
     goto_statistics(page)
-    page.click("#fitSiteCorpBtn")
     expect(page.locator(".fit-site-section")).to_contain_text(XSS_PAYLOAD)
     assert page.evaluate("window.__xss") is None
 
@@ -200,8 +197,6 @@ def test_corp_only_site_selectable_with_no_own_rows(page, test_app):
     )
     stub_corp(page, body)
     goto_statistics(page)
-    expect(page.locator(".fit-site-section .empty")).to_have_text("No fit × site data for this period yet.")
-    page.click("#fitSiteCorpBtn")
     expect(page.locator("#fitSiteSelect")).to_have_count(0)
     expect(page.locator(".fit-site-section .table-wrap")).to_contain_text("Angel Hub")
     expect(page.locator(".fit-site-section .table-wrap")).to_contain_text("Corp · all pilots")
@@ -726,7 +721,7 @@ def test_statistics_has_no_horizontal_overflow_and_period_buttons_fit(page, test
     }).map(e => e.className)""")
     assert sliders == []
     for label in ("7 days", "30 days"):
-        box = page.locator(".fit-site-section .progression-periods").get_by_text(label, exact=True).bounding_box()
+        box = page.locator(".progression-periods").get_by_text(label, exact=True).bounding_box()
         assert box and box["x"] >= 0 and box["x"] + box["width"] <= width
 
 

@@ -278,9 +278,12 @@ def test_first_cell_is_localized_date_and_ship_column_shows_names(page, test_app
     row = page.locator(f"#runRow{rid}")
     expect(row).to_be_visible()
     first = row.locator("td").first.inner_text().strip()
-    assert first not in ("", "—")
-    assert re.search(r"\d", first)
+    assert first == "—"  # Session cell: this run has no session
     heads = run_table(page).locator("thead th").evaluate_all("els => els.map(e => e.textContent.trim())")
+    date_idx = next(i for i, t in enumerate(heads) if t.startswith("Date"))
+    date = row.locator("td").nth(date_idx).inner_text().strip()
+    assert date not in ("", "—")
+    assert re.search(r"\d", date)
     ship_idx = next(i for i, t in enumerate(heads) if t.startswith("Ship"))
     assert row.locator("td").nth(ship_idx).inner_text().strip() == "Gila"
 

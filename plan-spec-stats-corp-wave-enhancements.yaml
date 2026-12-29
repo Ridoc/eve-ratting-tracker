@@ -1,0 +1,526 @@
+# plan-spec-stats-corp-wave-enhancements.yaml
+PLAN: stats-corp-wave-enhancements
+CRITIQUE_REQUIRED: true
+REPO: /home/zeno/projects/eve-ratting-tracker-fork   # origin github.com/Ridoc/eve-ratting-tracker, main @ 2f0c1cd, APP_VERSION 10.0.0 (app.py:20); all file:line refs below are @2f0c1cd
+GOAL:
+  G1_FIT_BY_SITE: "rank own ships+fits per site on a NEW /statistics page built from scratch to the user's mockup; corp comparison beside it (BATCH_1, BATCH_2)"
+  G2_SITE_LINES: "per-site lines on the Dashboard session ISK/h chart next to Ratting ISK/h, Total ISK and Avg rate (BATCH_3)"
+  G3_REF_TIME: "reference time per site on the Tracker wave helper for the current ship or a chosen own ship/fit (BATCH_4, BATCH_5)"
+  G4_EWAR: "priority-target (scram/point/web/paint) tags + kill-first callout; schema generic, data for Angel Haven only (BATCH_6, BATCH_7)"
+SHIP_INDEPENDENTLY: "features ship separately: A=B1+B2 | B=B3 | C=B4+B5 | D=B6+B7. Inside a feature the order is fixed. Across features any order works; the SHARED_FILE_RULES below keep that true"
+DESIGN_SOURCE: "user decision relayed by main: no ux-designer run. DESIGN.STATISTICS_ROUTE, DESIGN.FIT_SITE_UI and DESIGN.CHART (written from a text description of the user's mockup) are the final spec for B1-B3"
+EXECUTION_NOTES:
+  - never edit text above "# CRITIQUE-LOG" except [ ] -> [x] marks in checklist (any other edit voids approval)
+  - this file is untracked; do not stage/commit it unless the user asks
+  - "do NOT run this plan and plan-spec-history-ledger-ux.yaml at the same time on this worktree. Both edit templates/react.html:24, static/react/main.tsx and app.py (that plan :153,:189). The second plan starts from the first one's merged result"
+  - report BASELINE failures in chat, not in this file
+  - legacy compat scripts (beta_features*.js, site_results.js, eve_shell.js, release_v4.js, next_update_v2.js, prod_update_v3.js, batch1_ui.js, v10_compat.js) stay UNEDITED
+  - no release/version bump/tag; APP_VERSION stays 10.0.0
+
+PREREQ_AGENTS:
+  product-owner: "NOT_NEEDED: four concrete asks; the MVP slice and OUT_OF_SCOPE are fixed here"
+
+OPEN_QUESTIONS:  # main shows these to the user together with the plan; DEFAULTs apply unless the user overrides
+  Q0_STATISTICS_PAGE: |
+    RESOLVED (user answer relayed by main): the FIT BY SITE table and STATISTICS distribution-chart page in the screenshots are a mockup/target design, not code in this repo (A1).
+    Consequence: G1 = new /statistics page built from scratch to DESIGN.STATISTICS_ROUTE + DESIGN.FIT_SITE_UI (final spec, DESIGN_SOURCE).
+    Location choice /statistics over a /progression section: /progression already renders 7 panels and is the target of compat DOM rewrites (beta_features.js:59,70,78, prod_update_v3.js:13; A30); the mockup is its own STATISTICS page; Q6's chart would need a home later.
+    This location choice is now final (DESIGN_SOURCE): the user declined ux-designer review and accepted the DESIGN blocks, including the new /statistics route, as written. The /progression alternative above is historical context for why /statistics was chosen, not an open option.
+    G2 base CONFIRMED: Dashboard 'Session ISK per Hour' chart (dashboard_beta.js, A8). The mockup's distribution chart = Q6.
+  Q1_CHART: "which chart: DEFAULT the Dashboard session chart (A8). Per-site value = that site's ratting ISK/h inside each session. ESS is session-level (A10), so it is split by bounty share: DEFAULT apportion. Alternative: bounty-only site lines (then not comparable with the bounty+ESS session line)"
+  Q2_FIT_SITE_CONSENT: "per-pilot fit x site results widen what fit-sharers disclose. DEFAULT: new consent version (DESIGN.CONSENT_V2); existing fit sharers keep per-site results private until they click once. Alternative: treat the existing share_fits consent as enough (drops the column and the button)"
+  Q3_REFERENCE_SOURCE: "DEFAULT reference = own median of completed runs, last 90 days, same variant (falls back to all variants of the site); corp = site median (30 d, all ships, no variant) + corp same-ship avg from ship_sites. No hand-curated or built-in baseline numbers (content task, OUT_OF_SCOPE)"
+  Q4_EWAR_TAGS: "DEFAULT tags scram>point>web>paint (kill-first order). Neut/ECM/damp/TD are later data entries in EWAR_TAG_INFO, not code"
+  Q5_CORP_COMPARE_LOAD: "DEFAULT the Fit-by-Site corp comparison on /statistics loads on demand (button), so a Statistics view triggers no ESI affiliation call. The Tracker ref card auto-fetches /api/corp once per run (cached by run.id in REF_TIME_UI.fetch, not refetched on every re-render of the running view)"
+  Q6_MOCKUP_DISTRIBUTION_CHART: |
+    The mockup's STATISTICS page also shows fit/site dropdowns, a 'Draw: This fit and site / All sites of this fit / All fits of this site' toggle, distribution curves, an income breakdown and an N/total/mean/SD table.
+    DEFAULT (a): not in this plan (OUT_OF_SCOPE). G2 = per-site lines on the Dashboard chart (B3), because 'where now is just isk and average per hour' describes that live chart exactly (A8), and the mockup chart is a different chart type. /statistics leaves room below Fit by Site for a later plan.
+    Alternative (b): build the distribution chart now on /statistics. Then planner REVISE adds batches for it (they need per-run duration/ISK values in the boot); the user also says whether B3 stays.
+
+INTERVIEW:  # answers reached the planner via main. OPEN_QUESTIONS Q1-Q6 are not pending: each has a DEFAULT that applies unless the user overrides it
+  questions:
+    - topic: scope
+      q: "Which features does this plan cover?"
+      a: "the four asks relayed by main: fit by site (own + corp comparison); per-site lines on the ISK/h chart; a reference site time on the wave helper for the current ship or a dropdown of used ships/fits; EWAR priority-target tags with Angel Haven data first, other sites later as pure data entry"
+    - topic: outcome
+      none: "no separate answer; done = GOAL G1-G4 met through each batch's acceptance + acceptance_checks"
+    - topic: priority
+      none: "no order given; the features ship independently in any order (SHIP_INDEPENDENTLY)"
+    - topic: product_decision
+      q: "Are the FIT BY SITE / STATISTICS screenshots live code or a design, and should ux-designer run first?"
+      a: "a mockup/target design, not code in this repo (Q0); skip ux-designer and use the DESIGN blocks as the final spec (DESIGN_SOURCE). Both relayed by main"
+  open_questions: []
+
+INTAKE:
+  entry_points:
+    - "GET /statistics (NEW page route, B1) + StatisticsPage/FitSiteSection in static/react/main.tsx (B2)"
+    - "GET /api/corp (app.py:891-930) extended by B1 (pilots[].fits[].site_breakdown) and B4 (site_times)"
+    - "GET /api/corp-sharing + POST /api/character/{cid}/corp-sharing (app.py:933-976) consent v2 flag (B1) + CorpShareRow re-consent button (main.tsx:28, B2)"
+    - "GET /dashboard boot perf.rows (session_performance app.py:1096-1142) + static/dashboard_beta.js (B3)"
+    - "GET /api/site-times (NEW, B4) + Tracker running view static/tracker.js runningView :132-200 (B5)"
+    - "wave helper static/tracker.js waveRows/renderWave :124-147 + static/site_helper_branches.js (B6, B7)"
+  out_contracts:
+    - "/statistics boot {page:'statistics', days, fit_site_performance[], own_character_ids[], corp_feature_enabled, version} (DESIGN.STATISTICS_ROUTE)"
+    - "fit_site_performance row {ship_key, ship_type_id, ship, fit_label, anomaly, runs, pilots, avg_duration, avg_isk_hr, best_isk_hr} (DESIGN.OWN_FIT_SITE)"
+    - "/api/corp pilots[].fits[].site_breakdown[{site, runs, avg_duration, avg_isk_hr}] gated by consent v2; site_times[{site, runs, pilots, median_duration}]; every new key in OUTPUT_KEY_WHITELIST; 'variant' never in the body"
+    - "/api/corp-sharing characters[].share_fits_sites + POST response share_fits_sites"
+    - "session_performance rows gain site_breakdown[{anomaly, runs, seconds, bounty, ess, ratting_isk, ratting_isk_hr}]; existing keys unchanged"
+    - "/api/site-times {ok, anomaly, variant, days, scope, overall, fits[]} own-only"
+    - "window.NpcEwar API + window.NPC_EWAR_TAGS / EWAR_TAG_INFO schema (DESIGN.EWAR); localStorage dash_site_lines_<account.id>"
+    - "DB: characters.share_corp_fits_version INTEGER DEFAULT 0 (additive)"
+  acceptance_oracles:
+    - "TEST_CMD (pytest + Playwright, isolated fixtures on sqlite AND postgres) with no failures beyond BASELINE after every batch"
+    - "per-batch acceptance + acceptance_checks below; N16 whitelist test (tests/test_corp_sharing.py:885-940) stays green"
+    - "browser-qa FLOW per UI batch on BROWSER_QA_BOOT (never prod, never real SSO/ESI)"
+    - "ux-reviewer VERIFY for B2 against DESIGN.STATISTICS_ROUTE + DESIGN.FIT_SITE_UI + DESIGN.CONSENT_V2, for B3 against DESIGN.CHART"
+  dependencies:
+    - "no new packages; 'statistics' is stdlib (B4)"
+    - "existing stack: FastAPI app.py, Jinja templates/react.html, React main.tsx built by npm run build:frontend (esbuild) into committed static/react/app.js"
+    - "disposable postgres:16 docker container for TEST_CMD (SETUP)"
+    - "researcher table for B7"
+    - "serial with plan-spec-history-ledger-ux.yaml (EXECUTION_NOTES)"
+  rollback: "see ROLLBACK: uncommitted -> git restore/rm of the batch files + rebuild; committed -> git revert; the only DB change is an additive DEFAULT 0 column"
+
+SETUP:  # main session, before the first batch; nothing touches production
+  - git -C /home/zeno/projects/eve-ratting-tracker-fork switch -c feat/stats-corp-wave-enhancements   # from main after any other plan's merge (EXECUTION_NOTES)
+  - uv venv --python 3.12 /home/zeno/projects/eve-ratting-tracker-fork/.venv   # skip if it exists; CI = 3.12; .venv/ gitignored
+  - uv pip install --python /home/zeno/projects/eve-ratting-tracker-fork/.venv/bin/python -r requirements.txt -r requirements-test.txt
+  - /home/zeno/projects/eve-ratting-tracker-fork/.venv/bin/python -m playwright install chromium   # conftest.py:146-163 falls back to the bundled browser
+  - cd /home/zeno/projects/eve-ratting-tracker-fork && npm ci --no-audit --no-fund   # skip if node_modules exists
+  - docker run -d --rm --name eve-tracker-test-pg -e POSTGRES_USER=tracker_test -e POSTGRES_PASSWORD=test_only_password -e POSTGRES_DB=tracker_test -p 127.0.0.1:55432:5432 postgres:16   # disposable; reuse if running; NEVER point tests at prod
+  - BASELINE = run TEST_CMD once before any edit; batches must not add failures beyond BASELINE
+TEST_CMD: &test_cmd "cd /home/zeno/projects/eve-ratting-tracker-fork && npm run build:frontend && ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55432/tracker_test .venv/bin/python -m pytest tests -v --tb=short"
+FAST_CMD: "cd /home/zeno/projects/eve-ratting-tracker-fork && npm run build:frontend && ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55432/tracker_test .venv/bin/python -m pytest tests/test_ship_tracking.py tests/test_corp_sharing.py tests/test_stats_wave_ui.py -v --tb=short"   # inner loop only; qa-tester always runs TEST_CMD
+TEST_CMD_RULE: "for B1 and B4 the postgres params of the isolated fixtures (test_corp_sharing.py:28, test_ship_tracking.py:24) must RUN, not skip. If docker is unavailable, stop and tell the user; do not pass on sqlite alone"
+BROWSER_QA_BOOT:  # never real SSO, never prod DB, no real ESI; 127.0.0.1:8000 is taken on this host
+  - workdir = new empty dir under the session scratchpad; copy app.py, accounts.py, static, templates into it (as conftest.py:44-50)
+  - env as conftest.py:54-72 (TRACKER_HOST=127.0.0.1, TRACKER_DB_PATH=<workdir>/ratting_tracker.db, DATABASE_URL="", APP_ACCESS_KEY="", TRACKER_PORT=<free port, never 8000>, EVE_CLIENT_ID=test-client-id, EVE_CLIENT_SECRET="", EVE_CALLBACK_URL=http://127.0.0.1:<port>/callback, ESI_AUTO_SYNC_INITIAL_DELAY_SECONDS=3600, ESI_SHIP_DETECT=0, CORP_OPTIN_AFFILIATION=0)
+  - start /home/zeno/projects/eve-ratting-tracker-fork/.venv/bin/python app.py with cwd=workdir; wait for GET /health 200
+  - "seed as conftest.py:103-133 (user 1, session cookie, character 90000001 with last_esi_sync left STALE so /api/corp stays 'unverified' with zero network) + >=14 complete runs in >=4 complete sessions with ess_events, anomalies Angel Haven (both variants), Angel Hub, Angel Sanctum, ships Praxis and Gila with fit labels, esi_synced_at set on all but one run"
+  - corp-ON rendering is checked with page.route stubs of /api/corp (as test_corp_ui.py:250-266); never stub to a real host
+  - never click Sync ESI; stop only the server process it started; delete the workdir
+
+SHARED_FILE_RULES:  # what lets the features ship independently and in any order
+  APP_JS_TOKEN: "each batch that edits main.tsx replaces the current suffix of templates/react.html:24 (app.js?v={{ boot.version }}-corp1 today) with its own token: B2 -fitsite1, B3 -sitelines1, B5 -reftime1, B6 -ewarui1. Must still match test_ship_ui.py:213 regex -[a-z]+\\d+$"
+  TRACKER_TOKEN: "each batch that edits tracker.js raises tracker-next-N in main.tsx:13 by 1 from whatever it is at execution time (3 today); test_ship_ui.py:206-207 requires >=3"
+  STATIC_TOKENS: "any edit to npc_ewar_data.js or npc_ewar.js raises its own ?v=...-ewarN token in react.html by 1; dashboard_beta.js edits raise main.tsx:15 beta-N; site_helper_branches.js edits raise its -topicN token (react.html:23)"
+  CSS: "the first batch to ship creates static/stats_wave.css and links it in templates/react.html right after corp_sharing.css (:14) as ?v=stats-wave-1. Every later batch that edits the file raises that number by 1"
+  UI_TEST_FILE: "the first UI batch to ship creates tests/test_stats_wave_ui.py (conftest page/test_app fixtures + a local page.route /api/corp stub helper modelled on test_corp_ui.py:250-266); later batches append their own test functions"
+  NEW_MARK: "batch files lists mark static/stats_wave.css and tests/test_stats_wave_ui.py as NEW: in every batch that touches them, because whichever batch ships first creates them; a later batch edits the existing file"
+  CORP_WHITELIST: "every new /api/corp key is added to OUTPUT_KEY_WHITELIST (test_corp_sharing.py:885-894) in the same batch. The substring 'variant' must never appear in an /api/corp body (test_corp_sharing.py:939)"
+  CORP_STATS_SHAPE: "corp_stats keeps its positional 4-tuple until B4, which makes it 5 (adds site_times). B1 only adds a nested key inside pilots[].fits[], so B1 and B4 do not conflict in either order"
+  TEST_ESI_HYGIENE: "the first batch that adds a frontend /api/corp fetch (B2 or B5) edits tests/conftest.py clean_runtime_data (:197-200) to also reset 90000001 last_esi_sync to the seed '2026-09-05T12:00:00+00:00' (conftest.py:104). The later batch skips it if present. Every new UI test that can reach /api/corp stubs it with page.route"
+  README: "each feature adds one bullet under the existing feature list (README.md:42 'Progression statistics' area). In addition: B2 updates the existing privacy section (README.md:72, 'Fit labels ... only the label you typed is shared') to also state that consent-v2 fit sharers share per-site run counts, average duration and ISK/h per fit at each site; B4 updates README.md:71 ('Shared data is limited to: ... ship × site breakdowns') to add per-site corp median run durations. Both are one-sentence additions, not rewrites, and must not touch the CONSENT_PHRASES-tested in-app copy"
+
+DESIGN:
+  CONSENT_V2:  # G1 corp side; Q2 default
+    column: "characters.share_corp_fits_version INTEGER DEFAULT 0 (ensure_col after app.py:214)"
+    const: "FIT_CONSENT_VERSION=2 next to CORP_SHARING_ENABLED (app.py:30)"
+    write: "only the share_fits:true UPDATE (app.py:963, the sole writer of share_corp_fits=1, A6) also sets share_corp_fits_version=FIT_CONSENT_VERSION. Reset paths (app.py:297,958,961,966,1302) stay untouched because the gate also requires share_corp_fits=1"
+    gate: "site_breakdown is filled only for cid with share_corp_fits=1 AND COALESCE(version,0)>=2, read in the CONSENT_RECHECK SELECT (app.py:921-922). Otherwise site_breakdown=[]"
+    api: "GET /api/corp-sharing characters[] + POST response gain share_fits_sites=bool(share_fits and version>=2)"
+    ui: "CorpShareRow (main.tsx:28) keeps share_fits_sites in its own component state (not just read once from boot props): every POST response for that row, including the existing postFits toggle call, updates state.share_fits_sites from the response's share_fits_sites field. share_fits on and share_fits_sites false -> button#corp-fits-sites-<cid> 'Also share per-site fit stats' -> POST {share_fits:true} (existing endpoint, idempotent) -> hide on ok. This keeps the button from appearing/disappearing incorrectly when the user flips the existing fits toggle in the same session"
+    copy_append: "append to the 'Fit labels (optional)' row (main.tsx:38) after 'with sites and ISK/h per fit.': ' This also includes per-site results for each fit (sites, average site duration and ISK/h at each site). If you turned fit sharing on before per-site results existed, they stay private until you press \"Also share per-site fit stats\".' Uses 'average site duration', never 'average time' or 'run times', so it never reads as contradicting the existing 'Never shared: ... run times, account identity' line elsewhere in the consent UI. Every CONSENT_PHRASES entry (test_corp_ui.py:8-20) stays verbatim"
+  OWN_FIT_SITE:
+    fn: "fit_site_performance(days=30,*,runs=None,names_by_cid=None) after ship_site_performance (app.py:1843-1849): same pattern, key (ship_key, fit_label, anomaly)"
+    row: "{ship_key, ship_type_id, ship, fit_label, anomaly, runs, pilots, avg_duration, avg_isk_hr, best_isk_hr}; sort anomaly asc, -avg_isk_hr, ship, fit_label"
+    boot: "ONLY in the /statistics boot (DESIGN.STATISTICS_ROUTE); /progression boot (app.py:1873) is unchanged"
+  CORP_FIT_SITE:
+    shape: "pilots[].fits[] each gains site_breakdown:[{site, runs, avg_duration, avg_isk_hr}] sorted -avg_isk_hr. fit_label never appears inside it, so the FIT_RULE of app.py:801-805 still holds"
+    impl: "corp_stats(..., fits_sites_allowed=frozenset()) kwarg; inside the fits builder (app.py:836-845) aggregate_pilot_entries over the same fit_entries keyed (ship_key, fit_label, anomaly)"
+  STATISTICS_ROUTE:  # G1 page shell; location rationale in Q0
+    route: "@app.get('/statistics', response_class=HTMLResponse) statistics_page(request, days:int=30) inserted after corp_page (app.py:1914-1918), same days normalize (30 if 30, 7 if 7, else 30)"
+    data: "runs = SELECT * FROM runs WHERE runs.user_id={user_id()} (as app.py:1871); names = _own_names_by_cid() (app.py:1498); own_character_ids = character_id of every characters row WHERE characters.user_id={user_id()} (connected or not)"
+    boot: "{page:'statistics', days, fit_site_performance: fit_site_performance(days, runs=runs, names_by_cid=names), own_character_ids, corp_feature_enabled: CORP_SHARING_ENABLED, version: APP_VERSION} + account: accounts.bootstrap(request); title 'Statistics'; template react.html (pattern app.py:1916-1918)"
+    private: "no session -> the auth middleware returns the login page before the route runs (A29); the boot carries only the caller's rows and ids"
+    nav: "Shell nav array (main.tsx:11): insert ['statistics','▤','Statistics','/statistics'] right after the progression entry"
+    router: "App (main.tsx:57): if(path==='/statistics')return <StatisticsPage/> placed before the TrackerPage fallback"
+  FIT_SITE_UI:  # main.tsx new StatisticsPage + FitSiteSection
+    page: "<Shell active='statistics' title='STATISTICS'> holding one section.panel.sci-panel.fit-site-section (room for later sections, Q6)"
+    head: "panel-head: h2 'Fit by Site', muted 'Ships and fits ranked by average bounty ISK/h at each site · {days}-day period'; period links a.button.secondary '7 days' /statistics?days=7 and '30 days' /statistics?days=30, class selected on the current one (pattern main.tsx:26)"
+    select: "select#fitSiteSelect aria-label='Site'; options = own-row sites, most own runs first, THEN (once corp data is loaded, see corp_button) any corp-only sites appended at the end (union of own sites ∪ pilots[].fits[].site_breakdown[].site ∪ ship_sites[].site, own sites keeping their rank); default = first own-row site, else the first corp-only site once loaded. No own rows and no corp data loaded yet -> div.empty 'No fit × site data for this period yet.' is shown ABOVE the (still-rendered) corp_button when BOOT.corp_feature_enabled, so the user can still load corp data for a site with no own runs; select is rendered as soon as there is at least one option from either source"
+    table: "table-wrap table, columns Rank | Source | Ship | Fit | Sites | Avg Duration | Avg ISK/h | Best ISK/h ('Sites' = run count, app wording A32); sort -avg_isk_hr; own Source = 'You'; Fit null -> '—'; durations formatted like ProgressionPage duration (main.tsx:26); ISK via dynamicIsk; a site with no own rows renders only corp rows (no 'You' row for it)"
+    corp_button: "only if BOOT.corp_feature_enabled: button.button.secondary#fitSiteCorpBtn 'Compare with corp' is ALWAYS rendered (not gated on own rows existing) -> fetch(`/api/corp?days=${days}`) once per page view, kept in React state only (never in local/sessionStorage); on load, corp-only sites are merged into the select per the select rule above"
+    corp_rows: "(a) each pilot fit whose site_breakdown has the selected site -> Source=pilot name, Best '—' (site_breakdown has no best); skip pilots whose character_id is in BOOT.own_character_ids (own rows already shown as You). (b) ship_sites rows of the selected site -> Source 'Corp · all pilots', Fit '—', Best '—'. ship_sites is pre-aggregated and may include your own shared characters; muted line under the table: 'Corp · all pilots includes every sharing corp mate, you too if you share.'"
+    corp_states: "loading -> 'Loading corp data…'; 404 / !ok / status!='ok' -> muted 'Corp comparison unavailable' + reason (unverified -> 'couldn't verify your corporation', no_player_corp -> 'not in a player corporation'); no rows for the site -> 'No corp data for this site.'"
+    xss: "every string is a React text node; no dangerouslySetInnerHTML"
+  CHART:  # static/dashboard_beta.js (A8) + container in main.tsx:15
+    data: |
+      session_performance rows (app.py:1131-1134) gain site_breakdown: [{anomaly, runs, seconds, bounty, ess, ratting_isk, ratting_isk_hr}], grouped from rr (:1112) by anomaly.
+      seconds = max(1, sum effective_run_seconds).
+      ess = ess_total * site_bounty / bounty if bounty > 0 else 0.
+      ratting_isk = site_bounty + ess; ratting_isk_hr = ratting_isk / seconds * 3600.
+      Sort -runs, anomaly. Existing row keys unchanged.
+    container: "main.tsx DashboardPage: <div id='sessionSiteLegend' className='site-line-legend' role='group' aria-label='Site lines'></div> placed right after div.dashboard-chart. React renders it with no children. dashboard_beta.js fills it, or creates it after canvas.parentElement if missing (idempotent by id)"
+    legend: "one button.site-line-chip[data-site][aria-pressed] per site present in rows, most runs first; swatch <i> + 'Angel Haven (12)'. Title attribute 'Site ratting ISK/h per session; ESS split by bounty share; lines join the sessions where you ran that site'"
+    selection: "localStorage key dash_site_lines_<__BOOTSTRAP__.account.id>, a JSON array of site names. Missing or invalid JSON -> default top 3 by runs. A stored [] stays empty (the user turned every site off). Stored names no longer present are dropped; if a non-empty list loses every name -> default top 3"
+    draw: "selected sites only; one point per session that contains the site; points joined in session order (gaps bridged); lineWidth 2, radius 3, drawn BEFORE the existing lines so Ratting ISK/h, Total ISK and Avg rate stay on top. Y max includes the drawn site values. Palette 8 colors (#7aa2ff #ff7ab6 #9be15d #c792ea #ff9f43 #4dd0e1 #f06292 #aed581); sites past 8 reuse colors with dash [2,4]"
+    tooltip: "existing content, plus one line per site_breakdown entry of the hovered session: '<site>: <isk>/hr (<n> runs)'"
+    token: "main.tsx:15 ?v=beta-2 -> ?v=beta-3"
+  SITE_TIMES:  # G3 backend
+    consts: "SITE_TIME_DAYS=90; SITE_TIME_VARIANT_MAX=120; add 'import statistics' to app.py imports"
+    fn: |
+      site_time_summary(runs, names_by_cid, *, anomaly, variant, cutoff, now), a pure function near app.py:1849.
+      Uses runs with status 'complete', parsed ended_at in [cutoff, now], run['anomaly']==anomaly, seconds=effective_run_seconds(run, now) > 0.
+      Does NOT use pilot_run_entries (A12): ESI-pending runs count, and no bounty is needed.
+      scope = 'variant' if any run has run['variant']==variant, else 'site' (all variants of the site).
+      overall = stats over distinct runs.
+      fits = groups by (ship_key, fit_label) from pilot_match rows with a ship_key, deduped per (run_id, key).
+      stats = {runs, median_seconds (statistics.median), mean_seconds, best_seconds (min)}.
+      fits sorted -runs, ship, fit_label.
+      Returns {scope, overall (null if no runs), fits}.
+    endpoint: "GET /api/site-times?anomaly=&variant= (own only). anomaly not in ANOMALIES -> 400 (pattern app.py:1386). len(variant)>120 -> 400. SELECT * FROM runs WHERE runs.user_id={user_id()} AND anomaly=? AND status='complete' AND ended_at IS NOT NULL. names = _own_names_by_cid() (app.py:1498). Response {ok:true, anomaly, variant, days:90, scope, overall, fits[{ship_key, ship_type_id, ship, fit_label, runs, median_seconds, mean_seconds, best_seconds}]}. Unauthenticated -> 401 via middleware (A20)"
+    corp: "corp_stats adds site_times:[{site, runs, pilots, median_duration}] from its existing entries (ESI-synced, consented, in-window): per site, distinct run_ids -> one seconds value per run; pilots = distinct character_ids; sorted by site. Returned as the 5th tuple item; CORP_RESPONSE (app.py:882-889) unpacks 5, default []. corp_load_runs (app.py:795) is NOT changed (no variant column)"
+  REF_TIME_UI:  # static/tracker.js runningView (:132-200)
+    mount: "<div id='refTimeBox' class='helper-card ref-time-card'></div> between </div> of .running-site-card and #waveBox (tracker.js:168-169). It sits outside #waveBox because site_helper_branches.js:93-99 replaces #waveBox content"
+    fetch: "module-level cache {runId, siteTimes, corp} in tracker.js. On runningView (called on every render while a run is active, not just site start: page load, Sync ESI click, cancel-completion, refreshDashboard), only fire-and-forget Promise.allSettled([fetch('/api/site-times?anomaly=..&variant=..'), fetch('/api/corp?days=30')]) with encodeURIComponent when run.id !== cache.runId; store results in the cache keyed by that run.id. When run.id === cache.runId, skip the fetch entirely and re-render #refTimeBox from the cached results. Never awaited before the timer starts; no storage persistence across page loads (cache is in-memory, reset on reload, so a reload does refetch once); ignore results if the run changed since the fetch was issued (guard by run.id). The user's #refShipSelect choice is kept across same-run re-renders (read from the select's current value before re-rendering, not reset to the default)"
+    select: "select#refShipSelect aria-label='Reference ship'. Options: 'All my ships (n)' + one per fits row '<ship> · <fit or no fit label> (n)'; text via escapeHtml"
+    default: "ships entry of the main character (DATA.characters[0].id; main sorts first per app.py:1191) or run.ships[0] -> key t:<ship_type_id> | n:<ship> (same as ship_key app.py:628-631) -> exact (key, fit_label) -> same key with most runs -> 'All my ships' plus hint 'No runs yet with <ship>'"
+    lines: |
+      'You: median 12m 30s · best 10m 02s · 8 runs (<this variant|all variants>, 90 days)'
+      'Corp · this site: median 14m 00s · 23 runs · 6 pilots (30 days)' only if site_times has the anomaly
+      'Corp · <ship>: avg 13m 10s · 5 runs' only if a ship_sites entry matches (ship_type_id, else ship name) + site
+    empty: "no own runs and no corp lines -> 'No reference yet. Complete this site to start your own baseline.' No numbers are ever invented"
+    delta: "span#refTimeDelta updated from drawTimer (:176) only when its text changes (max once per second): '<d> left to your median' / '<d> over your median'. Reference = the selected own median, else the corp site median, else no delta"
+    note: "small: 'Reference = median of completed runs, not a target.'"
+    corp_fail: "/api/corp 404, !ok, status!='ok' or a network error -> corp lines omitted silently (no error text, no console error)"
+  EWAR:  # G4
+    data_file: |
+      static/npc_ewar_data.js (NEW) defines:
+        window.EWAR_TAG_INFO = {scram:{label:'Scram', title:'Warp scrambler', priority:1}, point:{label:'Point', title:'Warp disruptor', priority:2}, web:{label:'Web', title:'Stasis webifier', priority:3}, paint:{label:'Paint', title:'Target painter', priority:4}}
+        window.NPC_EWAR_TAGS = {}    # '<exact NPC name>': {tags:[...], src:'https://...'}
+      The header comment documents the schema and the steps to add an NPC.
+    logic_file: "static/npc_ewar.js (NEW): window.NpcEwar = {expandNames, tagsForName, tagsForRow, priorityList, priorityHtml, rowBadgesHtml}. Reads window.NPC_EWAR_TAGS / EWAR_TAG_INFO at call time (never cached), has its own esc(), ignores tags missing from EWAR_TAG_INFO, renders src as a link only if it starts with 'https://'"
+    expand: |
+      expandNames(s): returns [] if s is empty or contains '+'.
+      parts = s.split(' / '), trimmed, empties dropped. first = parts[0]; prefix = first minus its last word.
+      Result = [first] + [prefix + ' ' + p for later p], deduped, order kept.
+      Examples: 'Arch Gistii Hunter / Impaler / Raider' -> 3 'Arch Gistii *' names; 'Gist Warlord / War General' -> ['Gist Warlord', 'Gist War General']; 'Sentry Angel II' -> itself.
+      tagsForRow also looks up the raw later part when it has >=2 words, in case it is already a full name. All lookups are exact-key, so extra candidates are harmless.
+    priority: "priorityList(rows) -> unique names with >=1 known tag, sorted by min tag priority, then name. priorityHtml -> '' if empty, else <div class='ewar-priority' role='note'><span class='small-title'>Priority targets · kill first</span><ol><li><b>name</b> + badges</li></ol><small class='ewar-source'>EWAR data: source links (target=_blank rel='noopener noreferrer', one per distinct src host) · verify in game</small></div>"
+    badges: "rowBadgesHtml(row) -> <span class='ewar-badges'><span class='ewar-badge ewar-<tag>' title='<title>'><label></span>…</span> or ''"
+    hooks: "tracker.js waveRows (:124-128) appends badges inside .rat-row; renderWave (:147) inserts priorityHtml(w[1]) after .helper-head. site_helper_branches.js rowsHtml (:18-22) + both .wave-composition blocks (:56-58, :76) do the same. Every call is guarded with window.NpcEwar?"
+    load: "templates/react.html after :21: npc_ewar_data.js?v={{ boot.version }}-ewar1 then npc_ewar.js?v={{ boot.version }}-ewar1; site_helper_branches.js token -topic3 -> -topic4"
+    classes: "new nodes never use the classes trigger-card, wave-composition, wave-progress-card, running-head, rat-row (Playwright strict locators test_tracker_ui.py:101-106,160)"
+  ANGEL_HAVEN_NAMES:  # exact expanded names from site_data.js:63-79 (both variants); BATCH_7 may key ONLY these
+    - Arch Gistum Marauder
+    - Arch Gistum Phalanx
+    - Arch Gistum Liquidator
+    - Arch Gistum Defeater
+    - Arch Gistum Smasher
+    - Arch Gistum Breaker
+    - Gistatis Legionnaire
+    - Gistatis Primus
+    - Gistatis Legatus
+    - Gistatis Tribunus
+    - Gistatis Praefectus
+    - Gistatis Tribuni
+    - Gist Cherubim
+    - Gist Seraphim
+    - Gist Malakim
+    - Gist Throne
+    - Factory Guard Sentry
+    - Arch Gistii Hunter
+    - Arch Gistii Impaler
+    - Arch Gistii Raider
+    - Arch Gistii Outlaw
+    - Arch Gistii Thug
+    - Arch Gistii Nomad
+    - Arch Gistii Hijacker
+    - Arch Gistii Rogue
+    - Arch Gistii Ruffian
+    - Domination Saint
+    - Domination Warlord
+    - Angel Dreadnought
+    # "Angel capital spawn" (site_data.js Rock 5th Reinforcement) is a placeholder, not an NPC type: never keyed
+
+ASSUMPTIONS:
+  A1: "VERIFIED no Statistics page or route in code: app.py and accounts.py contain no 'statistics' route (grep); main.tsx:57 router; static/react/app.js has no such strings; both clones tree 24937bf. The user CONFIRMED (relayed by main) the screenshots are a mockup/target design (Q0)"
+  A2: "VERIFIED /api/corp ship_sites already gives corp (ship, site) runs/pilots/avg_duration/avg_isk_hr with no fit (app.py:865-871). Fits exist per pilot only, without a site (app.py:836-845). So corp fit x site needs new data (CORP_FIT_SITE)"
+  A3: "VERIFIED fit_label only ever appears in pilots[].fits (app.py:801-805,812-813)"
+  A4: "VERIFIED N16 OUTPUT_KEY_WHITELIST + forbidden substrings incl. 'variant' over the whole /api/corp text (tests/test_corp_sharing.py:885-940)"
+  A5: "VERIFIED corp_load_runs SELECT has no variant column (app.py:795)"
+  A6: "VERIFIED the only writer of share_corp_fits=1 is app.py:963 (grep app.py + accounts.py)"
+  A7: "VERIFIED CONSENT_RECHECK re-reads share flags right before aggregation (app.py:921-928)"
+  A8: "VERIFIED the 'just ISK and average per hour' chart = dashboard_beta.js:9 (Ratting ISK/h gradient line, Total ISK dashed line, 'Avg rate' line), fed by session_performance rows via main.tsx:15 and app.py:1252"
+  A9: "VERIFIED Total ISK is absolute ISK drawn on the same axis as ISK/h (dashboard_beta.js:9 vals uses total_isk), pre-existing, left alone (OUT_OF_SCOPE)"
+  A10: "VERIFIED ESS is summed per session, not per run (app.py:1103,1118-1120)"
+  A11: "VERIFIED runs.variant is stored per run (app.py:205; api_start_run app.py:1385)"
+  A12: "VERIFIED pilot_run_entries drops ESI-pending runs and multi-pilot runs without a bounty split (app.py:708,715), so it is not used for time-only references"
+  A13: "VERIFIED the active run is enrich()ed with a ships list (character_id, ship_type_id, ship, fit_label) (app.py:1242,1087)"
+  A14: "VERIFIED running view markup and timer loop (tracker.js:162-177); waves from SITE_DATA[anomaly].variants[variant] (tracker.js:133)"
+  A15: "VERIFIED the Hidden Hideaway helper rewrites #waveBox via a MutationObserver on the #trackerContent subtree (site_helper_branches.js:93-104)"
+  A16: "VERIFIED Angel Haven waves with specific NPC names live in static/site_data.js:63-79, NOT in site_data_angel_lower.js / site_helper_branches.js (the caller's note was wrong). Lower-tier rows are class-level only: row() at site_data_angel_lower.js:31 sets names to '<label> class'"
+  A17: "VERIFIED row shape [icon, count, label, names] with ' / ' suffix abbreviation (site_data.js:26-79), incl. multi-word suffix 'War General' and '+' combos ('Gistii + Arch Gistii')"
+  A18: "VERIFIED test constraints: CONSENT_PHRASES (test_corp_ui.py:8-20); Corp page has 0 selects (test_corp_ui.py:351); cache-bust (test_ship_ui.py:203-213); strict .trigger-card/.wave-composition/.running-head locators and timer within 1000 ms (test_tracker_ui.py:93-106); dashboard texts (test_tracker_ui.py:361-371); .ship-site-section / .ship-performance-section text (test_ship_ui.py:143-164)"
+  A19: "VERIFIED test ESI hygiene gap: the fixture seed last_esi_sync=2026-09-05 (conftest.py:104,116) is stale, so corp_viewer_corp raises before any network call (app.py:764-766). make_active makes it fresh (test_corp_ui.py:52-56) and clean_runtime_data does not reset it (conftest.py:183-200)"
+  A20: "VERIFIED /api/* without a session -> 401; non-GET needs CSRF (accounts.py:221-225)"
+  A21: "VERIFIED affiliation lookups memoized 60 s across requests (app.py:480-496)"
+  A22: "VERIFIED ensure_col = additive ALTER on both dialects (app.py:129-133)"
+  A23: "VERIFIED page-route patterns for /statistics: corp_page (app.py:1914-1918: days 7/30 normalize, boot page key + version, accounts.bootstrap, react.html) and progression_page own runs + _own_names_by_cid (app.py:1871-1873)"
+  A24: "VERIFIED parallel plan plan-spec-history-ledger-ux.yaml (untracked, same repo) also edits react.html:24 token, main.tsx and app.py"
+  A25: "UNVERIFIED which Angel Haven NPCs scram/point/web/paint -> researcher in BATCH_7; no tag is entered without a source URL"
+  A26: "UNVERIFIED React leaves externally added children of a childless container alone on re-render -> B3 browser-qa checks the legend survives resize and day-range navigation"
+  A27: "UNVERIFIED /api/site-times cost: loads all own runs of one anomaly (no LIMIT) per site start; negligible at current volumes"
+  A28: "VERIFIED client-side a page is registered only in the Shell nav array (main.tsx:11) and the App router (main.tsx:57); the topbar h1 shows the Shell title prop for every page except tracker/dashboard (main.tsx:11)"
+  A29: "VERIFIED a new non-API GET route is private by default: without a session the middleware returns the login page and never calls the route (accounts.py:215-224)"
+  A30: "VERIFIED no compat script acts on /statistics: every location.pathname check in static/*.js targets '/', '/dashboard', '/progression' or '/history' (beta_features.js:54-82, beta_features_v2.js:6-7, next_update_v2.js:19, prod_update_v3.js:10-13, site_results.js:62,133); v10_compat.js only styles page-tracker/page-history; none touches .side-nav"
+  A31: "VERIFIED test_accounts.py:106 walks every page path for cross-account leaks and boot() (test_accounts.py:75-78) parses window.__BOOTSTRAP__ (react.html:18); reload_app_with_env exists (test_corp_sharing.py:115, test_ship_tracking.py:582); CORP_SHARING_ENABLED defaults on (app.py:30)"
+  A32: "VERIFIED 'Sites' is the app's column word for run counts (main.tsx:24-25 ShipPerformanceTable/ShipSiteTable)"
+  A33: "UNVERIFIED the built /statistics page and chart styling match the user's mockup: the planner never saw the screenshots and the user chose to skip ux-designer (DESIGN_SOURCE). The DESIGN blocks are the spec; visual differences the user spots afterwards are follow-up work, not a B2/B3 failure"
+
+RISKS:
+  R1: "mockup misread (the planner only had a text description) -> B1-B3 look different from the mockup | the user accepted the DESIGN blocks as the final spec (DESIGN_SOURCE); ux-reviewer and browser-qa verify against them; Q6 keeps the mockup chart separate. B4-B7 do not depend on it"
+  R2: "privacy: per-pilot fit x site widens fit-sharer disclosure | CONSENT_V2 gate (default private), explicit re-consent, CONSENT_RECHECK reuse, N16 whitelist, security-reviewer on B1+B2"
+  R3: "corp site_times with one pilot equals that pilot's site median | same data class as already-shared ship_sites avg_duration and pilots.seconds; consent copy already lists 'ratting time' + 'ship × site stats' (main.tsx:37); no timestamps, no variant"
+  R4: "real ESI traffic from the subprocess test server through new /api/corp fetches | TEST_ESI_HYGIENE + page.route stubs + on-demand corp compare (Q5)"
+  R5: "prod ESI load: one /api/corp per run, not per in-page re-render | run.id cache in REF_TIME_UI.fetch (B5 acceptance check verifies 0 extra /api/corp requests on a same-run Sync ESI click or cancel-completion, which re-render in-page without reloading the script; a full browser page reload wipes the in-memory cache and does refetch once, per DESIGN.REF_TIME_UI.fetch); 60 s affiliation memo (A21); failure hides corp lines"
+  R6: "Playwright strict-mode collisions | EWAR.classes rule; new nodes use new classes"
+  R7: "timer start latency test (<1000 ms, <3 s total) | REF_TIME_UI.fetch is fire-and-forget"
+  R8: "the MutationObserver of site_helper_branches.js:102-103 fires on ref-delta writes | write only when the text changes (<=1/s); mount() returns early (:96-97)"
+  R9: "token/merge collisions with history-ledger-ux | EXECUTION_NOTES serial rule + SHARED_FILE_RULES pick fresh tokens at execution time"
+  R10: "wrong EWAR data -> wrong kill order | sourced entries only, src per entry, 'verify in game' line. Tags are per NPC type, so they also light up the same names in Hub/Sanctum waves (intended)"
+  R11: "chart clutter | default top 3, toggles, 8-color palette + dash"
+  R12: "ESS apportionment is an estimate | stated in the legend title (CHART.legend); Q1 alternative offered"
+  R13: "small samples (n=1-2) make noisy medians | n always shown; wording 'not a target'"
+  R14: "multi-pilot run counted under each pilot's ship group | intended (each ship took part); overall counts it once"
+  R15: "XSS through fit labels in new surfaces | React text nodes (B2) and escapeHtml (B5); XSS payload tests as test_ship_ui.py:120-140"
+  R16: "Postgres drift | the only DDL is ensure_col INTEGER DEFAULT 0; no dialect SQL; TEST_CMD_RULE"
+  R17: "stale browser caches serve old data/scripts | SHARED_FILE_RULES tokens cover every edited static file (app.js, tracker.js, dashboard_beta.js, site_helper_branches.js, npc_ewar*.js, stats_wave.css)"
+  R18: "new route/nav regressions (auth, tests that walk every page, nav order) | A29 middleware default; B1 adds /statistics to test_accounts.py:106 + an unauthenticated check; B2 nav-link test on every page; entry appended after Progression so existing links keep their order"
+
+ROLLBACK:
+  - nothing is committed per batch (CLAUDE.md workflow). Before the final commit, rollback = git restore/rm of the batch's listed files, then npm run build:frontend
+  - after commit, git revert that commit; the batches touch separate files except app.py/main.tsx/react.html/stats_wave.css, so a partial revert removes that feature's hunks only
+  - "the /statistics route, nav entry and router line go out together with the B1/B2 hunks; no data or other page depends on them"
+  - "DB: the only schema change is the additive characters.share_corp_fits_version (DEFAULT 0). Unread after a revert = harmless; no down-migration; existing share_corp_* consents are never rewritten"
+  - "static data (npc_ewar_data.js) can be emptied to {} (with a token bump) to switch the EWAR UI off without a code change"
+  - cache tokens only move forward; a revert bumps them again
+
+OUT_OF_SCOPE:
+  - "the mockup's distribution chart, Draw toggle, fit dropdown for curves, income breakdown and N/total/mean/SD table (Q6 default a; separate plan)"
+  - moving or duplicating the /progression Ship Performance and Ship × Site tables onto /statistics
+  - fit x site UI on the Corp page (0-select test test_corp_ui.py:351); the corp comparison lives on /statistics instead
+  - corp variant-level times (variant banned from /api/corp, A4/A5)
+  - hand-curated or built-in reference times per site/ship (large content task; never fabricate numbers)
+  - EWAR data for any site except Angel Haven; adding NPC names to lower-tier sites (A16), which must come before any EWAR data entry there
+  - editing SITE_DATA wave compositions (the researcher reports mismatches, nobody edits them)
+  - neut/ECM/damp/TD tags (later data entry, Q4)
+  - fixing the pre-existing mixed axis (A9)
+  - fetching/transcribing eve-survival.org / eveuniversity.org data for other sites (separate researcher step)
+  - release/version bump/tag, deploy, commit, push
+
+batches:
+  BATCH_1:
+    title: FIT_BY_SITE backend + /statistics route
+    files: [app.py, tests/test_ship_tracking.py, tests/test_corp_sharing.py, tests/test_accounts.py]
+    acceptance: "GET /statistics boot carries the caller's fit_site_performance rows; /api/corp site_breakdown only for consent-v2 fit sharers; N16 whitelist green; TEST_CMD no failures beyond BASELINE on sqlite+postgres"
+    depends_on: []
+    EDITS:
+      1: "app.py:30 add FIT_CONSENT_VERSION=2; app.py after :214 ensure_col(c,'characters','share_corp_fits_version INTEGER DEFAULT 0')"
+      2: "app.py after :1849 fit_site_performance per DESIGN.OWN_FIT_SITE"
+      3: "app.py after corp_page (:1914-1918) new statistics_page route per DESIGN.STATISTICS_ROUTE (route, data, boot)"
+      4: "app.py corp_stats (:800-845) fits_sites_allowed kwarg + site_breakdown per DESIGN.CORP_FIT_SITE"
+      5: "app.py api_get_corp recheck (:921-929) reads COALESCE(share_corp_fits_version,0); builds fits_sites_allowed; passes it to corp_stats"
+      6: "app.py:963 also sets share_corp_fits_version=FIT_CONSENT_VERSION; :967 final SELECT + :976 response add share_fits_sites; api_get_corp_sharing (:936-942) adds share_fits_sites"
+      7: "tests/test_corp_sharing.py OUTPUT_KEY_WHITELIST += pilots.fits.site_breakdown{,.site,.runs,.avg_duration,.avg_isk_hr} + new tests; tests/test_ship_tracking.py own + /statistics boot tests; tests/test_accounts.py:106 path tuple += '/statistics' + unauthenticated check"
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "BATCH_1 acceptance_checks (fit_site_performance contract, /statistics boot + auth, site_breakdown gate, consent v2 API flags, N16 whitelist)", CONFIRM: RED}
+      qa-tester: {WHEN: after, CMD: *test_cmd}
+      security-reviewer: {WHEN: after qa PASS, SCOPE: "diff of app.py CORP SHARING block + init_db + consent endpoints (cross-user read path, db) + the new /statistics route (own-only SQL filter, no cross-user data in boot)"}
+      code-reviewer: {WHEN: after security PASS}
+    acceptance_checks:
+      - "fit_site_performance: own Gila 'FIT-A' 2x Angel Haven + 1x Angel Hub, Praxis no-fit 1x Angel Haven -> 3 rows; the Haven FIT-A row has runs=2 and avg_isk_hr = mean of the per-entry values; an ESI-pending run is excluded; another user's runs never appear"
+      - "GET /statistics?days=30 boot (test_accounts.py:75 boot() pattern): page 'statistics', days 30, fit_site_performance equal to the function output, own_character_ids == the caller's character ids only, corp_feature_enabled true; ?days=99 -> days 30; CORP_SHARING_ENABLED=0 via reload_app_with_env -> corp_feature_enabled false"
+      - "no session -> GET /statistics returns the login page with no __BOOTSTRAP__; test_accounts.py:106 loop with '/statistics' added passes (no PRIVATE-A / Pilot 1001 leak)"
+      - "/progression boot keys unchanged (no fit_site_performance key)"
+      - "/api/corp: sharer share_fits=1, version=0 -> fits[].fit_label shown, fits[].site_breakdown == []"
+      - "/api/corp: version=2 -> site_breakdown rows per site with correct runs/avg_duration/avg_isk_hr"
+      - "/api/corp: share_fits=0 -> fits == [] (as today)"
+      - "/api/corp: fits revoked between candidate query and recheck (pattern test_corp_sharing.py:1215-1240) -> no site_breakdown data"
+      - "POST {share_fits:true} -> DB version=2 and response share_fits_sites=true; GET /api/corp-sharing share_fits_sites matches the DB"
+      - "N16 extended with a version=2 sharer: passes with the whitelist additions; 'variant' not in r.text; no fit_label key under site_breakdown"
+      - "full TEST_CMD: no failures beyond BASELINE; sqlite and postgres params both executed"
+
+  BATCH_2:
+    title: FIT_BY_SITE /statistics page UI
+    files: [static/react/main.tsx, NEW:static/stats_wave.css, templates/react.html, tests/conftest.py, NEW:tests/test_stats_wave_ui.py, tests/test_corp_ui.py, README.md, static/react/app.js]
+    acceptance: "/statistics shows a Statistics nav link (active) and the Fit by Site ranking from own data; on-demand corp compare via page.route stub lists corp mates but not own characters; consent v2 button works; TEST_CMD no failures beyond BASELINE"
+    depends_on: [BATCH_1]
+    EDITS:
+      1: "main.tsx StatisticsPage + FitSiteSection per DESIGN.FIT_SITE_UI; router line + Shell nav entry per DESIGN.STATISTICS_ROUTE.nav/router"
+      2: "main.tsx CorpShareRow (:28) re-consent button + main.tsx:38 copy append per DESIGN.CONSENT_V2"
+      3: "static/stats_wave.css .page-statistics/.fit-site-section rules + react.html link (SHARED_FILE_RULES.CSS); the Shell wraps pages as 'app-shell page-'+active, so the statistics page's own class is .page-statistics, not .statistics-page; react.html:24 suffix -> -fitsite1"
+      4: "tests/conftest.py clean_runtime_data last_esi_sync reset (SHARED_FILE_RULES.TEST_ESI_HYGIENE); same UPDATE also resets share_corp_fits_version=0 alongside the existing share_corp_stats/share_corp_fits/corporation_id reset, so a later test that sets share_corp_fits=1 via SQL without also setting version does not inherit a stale version=2 from a previous test"
+      5: "tests/test_stats_wave_ui.py (SHARED_FILE_RULES.UI_TEST_FILE) statistics tests; tests/test_corp_ui.py:270 path list += '/statistics'; README bullet + README.md:72 privacy-section update (SHARED_FILE_RULES.README); npm run build:frontend"
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *test_cmd}
+      security-reviewer: {WHEN: after qa PASS, SCOPE: "consent copy + re-consent flow + client rendering of cross-user corp data on /statistics"}
+      code-reviewer: {WHEN: after security PASS}
+      ux-reviewer: {WHEN: after code-review, MODE: "VERIFY against DESIGN.STATISTICS_ROUTE + DESIGN.FIT_SITE_UI + DESIGN.CONSENT_V2 directly (the final spec; no ux-designer spec exists)"}
+      browser-qa: {WHEN: after ux-reviewer, BOOT: BROWSER_QA_BOOT, FLOW: "nav Statistics from /dashboard -> /statistics?days=30: link active, Fit by Site select + ranking, 7/30 links; Compare with corp -> 'unavailable' state (unverified); narrow viewport; /?view=settings consent card text"}
+    acceptance_checks:
+      - "GET /statistics: .side-nav a with text 'Statistics' has class active and href /statistics; .page-access-title reads 'STATISTICS'; the Statistics link is visible on /, /dashboard, /history, /progression, /?view=settings and /corp; the Corp link test (test_corp_ui.py:270) also passes on /statistics"
+      - "seeded own runs -> .fit-site-section select defaults to the site with the most own runs; rows sorted by Avg ISK/h desc with Rank 1..n; switching to Angel Hub shows only Hub rows; ?days=7 marks the 7 days link selected"
+      - "no own data, corp_feature_enabled false (no #fitSiteCorpBtn possible) -> 'No fit × site data for this period yet.' and no select in .fit-site-section"
+      - "page.route stub ok body (one corp pilot with fits[].site_breakdown for Angel Haven + ship_sites Angel Haven) + click #fitSiteCorpBtn -> a row with the stubbed pilot's name as Source and a 'Corp · all pilots' row; a stubbed corp pilot with character_id 90000001 is NOT listed"
+      - "stub status 'unverified' / HTTP 404 -> 'Corp comparison unavailable', no corp rows, no pageerror"
+      - "boot corp_feature_enabled=false (document rewritten via page.route + route.fetch) -> no #fitSiteCorpBtn"
+      - "zero own rows anywhere, corp_feature_enabled=true -> div.empty text shown ABOVE #fitSiteCorpBtn (button still rendered, not suppressed by the empty state); page.route stub ok body with a corp-only site (a site with no own rows, present only in a pilot's site_breakdown or in ship_sites) -> click #fitSiteCorpBtn -> that corp-only site appears as a #fitSiteSelect option and becomes selected by default; its corp rows render in the table with no 'You' row for that site"
+      - "fit label XSS payload (test_ship_ui.py:8 XSS_PAYLOAD) renders as text; window.__xss stays None"
+      - "consent: all CONSENT_PHRASES still present; DB share_fits=1, version=0 -> #corp-fits-sites-90000001 visible -> click -> hidden and DB version=2; version=2 -> button absent"
+      - "Corp page select count still 0; existing test_ship_ui progression tests (test_ship_ui.py:143-164) and the test_ship_ui.py:203 cache-bust test pass unchanged"
+      - "full TEST_CMD: no failures beyond BASELINE"
+
+  BATCH_3:
+    title: SITE_LINES on the Dashboard chart
+    files: [app.py, static/dashboard_beta.js, static/react/main.tsx, NEW:static/stats_wave.css, templates/react.html, tests/test_ship_tracking.py, NEW:tests/test_stats_wave_ui.py, README.md, static/react/app.js]
+    acceptance: "session_performance rows carry site_breakdown with ESS split by bounty share; the Dashboard chart draws toggleable per-site lines whose selection survives reload; TEST_CMD no failures beyond BASELINE"
+    depends_on: []
+    GATE: "Q1 and Q6 answered or DEFAULT accepted"
+    EDITS:
+      1: "app.py session_performance (:1112-1134) site_breakdown per DESIGN.CHART.data"
+      2: "static/dashboard_beta.js legend, selection, site lines, tooltip per DESIGN.CHART"
+      3: "main.tsx:15 container + ?v=beta-3; react.html:24 suffix -> -sitelines1"
+      4: "static/stats_wave.css .site-line-legend/.site-line-chip (SHARED_FILE_RULES.CSS)"
+      5: "tests: backend via GET /dashboard?days=30 boot perf.rows (test_ship_tracking.py, isolated fixture) + UI (test_stats_wave_ui.py); README bullet; npm run build:frontend"
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "session_performance site_breakdown contract (BATCH_3 acceptance_checks items 1-3)", CONFIRM: RED}
+      qa-tester: {WHEN: after, CMD: *test_cmd}
+      code-reviewer: {WHEN: after qa PASS}
+      ux-reviewer: {WHEN: after code-review, MODE: "VERIFY against DESIGN.CHART directly (the final spec; no ux-designer spec exists)"}
+      browser-qa: {WHEN: after ux-reviewer, BOOT: BROWSER_QA_BOOT, FLOW: "/dashboard?days=30 -> chips toggle lines, reload keeps the selection, hover tooltip shows site lines, resize redraws, 7/30-day links keep the legend"}
+    acceptance_checks:
+      - "session with Angel Haven 2 runs (20M bounty, 1200 s) + Angel Hub 1 run (10M, 600 s) + ESS 3M -> Haven ess=2M, ratting_isk_hr=22M/1200*3600; Hub ess=1M, ratting_isk_hr=11M/600*3600; sum of site ratting_isk == session ratting_isk (+-1 ISK)"
+      - "session bounty 0 -> every site ess=0, no ZeroDivisionError"
+      - "existing row keys and values unchanged"
+      - "dashboard: #sessionSiteLegend has one chip per site, the top 3 by runs aria-pressed=true; a click toggles aria-pressed; the choice survives reload (localStorage dash_site_lines_1); turning every chip off survives reload as all-off"
+      - "hovering a session point -> #sessionTooltip contains '<site>:' lines"
+      - "no sessions -> legend empty/hidden, existing empty-state message kept"
+      - "test_tracker_ui.py:361 dashboard test passes unchanged; no pageerror events"
+      - "full TEST_CMD: no failures beyond BASELINE"
+
+  BATCH_4:
+    title: REF_TIME backend
+    files: [app.py, tests/test_ship_tracking.py, tests/test_corp_sharing.py]
+    acceptance: "GET /api/site-times returns the caller's own median/best per site and per ship+fit with input validation and 401 without a session; /api/corp site_times passes N16; TEST_CMD no failures beyond BASELINE on sqlite+postgres"
+    depends_on: []
+    EDITS:
+      1: "app.py import statistics + consts + site_time_summary + /api/site-times per DESIGN.SITE_TIMES"
+      2: "app.py corp_stats returns 5-tuple with site_times; CORP_RESPONSE unpacks 5 with default [] (DESIGN.SITE_TIMES.corp); corp_load_runs untouched"
+      3: "tests/test_corp_sharing.py OUTPUT_KEY_WHITELIST += site_times{,.site,.runs,.pilots,.median_duration}; add 'site_times' to the N16 required-keys loop (:934); new tests"
+      4: "tests/test_ship_tracking.py site_time_summary + endpoint tests; README.md:71 privacy-section update adding per-site corp median run durations (SHARED_FILE_RULES.README)"
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "BATCH_4 acceptance_checks (site_time_summary contract, endpoint validation/auth, corp site_times)", CONFIRM: RED}
+      qa-tester: {WHEN: after, CMD: *test_cmd}
+      security-reviewer: {WHEN: after qa PASS, SCOPE: "new /api/site-times endpoint (own-only filter, input validation) + corp_stats site_times (cross-user aggregate)"}
+      code-reviewer: {WHEN: after security PASS}
+    acceptance_checks:
+      - "own Angel Haven 'Rock Haven · Pirate Gate' runs of 600/900/1200 s + one 'Gas Haven · Chemical Factory' run of 300 s: variant='Rock Haven · Pirate Gate' (the exact stored key, not a shorthand) -> scope 'variant', overall runs=3 median 900 best 600; variant='nope' -> scope 'site', runs=4, median 750"
+      - "an ESI-pending run counts; non-complete runs are excluded; a run ended >90 days ago is excluded; a second account's runs never count"
+      - "fits: Gila FIT-A 2 runs + Praxis no-fit 1 run -> 2 groups; a two-pilot run where both fly Gila FIT-A counts once in that group and once in overall"
+      - "GET /api/site-times: anomaly not in ANOMALIES -> 400; variant of 121 chars -> 400; no session cookie -> 401; no runs -> overall null, fits []"
+      - "/api/corp site_times: 2 sharers with Haven runs 600 s and 1000 s + one run both share -> runs counted per distinct run, median correct, pilots=2; 'variant' not in r.text; N16 passes; corp_load_runs SELECT text unchanged"
+      - "full TEST_CMD: no failures beyond BASELINE; sqlite and postgres params both executed"
+
+  BATCH_5:
+    title: REF_TIME tracker UI
+    files: [static/tracker.js, static/react/main.tsx, templates/react.html, NEW:static/stats_wave.css, tests/conftest.py, NEW:tests/test_stats_wave_ui.py, README.md, static/react/app.js]
+    acceptance: "a running site shows #refTimeBox with own median/best (or the no-reference text, never invented numbers), a ship/fit select and a live delta, without delaying the timer; corp lines appear only on an ok /api/corp; TEST_CMD no failures beyond BASELINE"
+    depends_on: [BATCH_4]
+    EDITS:
+      1: "tracker.js runningView (:162-170) #refTimeBox mount + fire-and-forget fetch per DESIGN.REF_TIME_UI"
+      2: "tracker.js renderRefTimes (select, default ship, lines, empty state, corp_fail) per DESIGN.REF_TIME_UI"
+      3: "tracker.js drawTimer (:176) calls the change-only #refTimeDelta updater"
+      4: "main.tsx:13 tracker-next-N+1; react.html:24 suffix -> -reftime1; stats_wave.css .ref-time-card (SHARED_FILE_RULES)"
+      5: "tests/conftest.py TEST_ESI_HYGIENE (skip if B2 already added it); tests/test_stats_wave_ui.py ref-time tests; README bullet; npm run build:frontend"
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *test_cmd}
+      code-reviewer: {WHEN: after qa PASS}
+      ux-reviewer: {WHEN: after code-review, MODE: VERIFY against DESIGN.REF_TIME_UI (generic checklist)}
+      browser-qa: {WHEN: after ux-reviewer, BOOT: BROWSER_QA_BOOT, FLOW: "start Angel Haven -> ref card, select switch, live delta ticks, pause/resume keeps the delta right; start Angel Hidden Hideaway -> branch helper + ref card both present; complete site -> next start refreshes"}
+    acceptance_checks:
+      - "no history -> #refTimeBox shows 'No reference yet. Complete this site to start your own baseline.' and no duration numbers; #timer still visible within 1000 ms of the Start click (test_tracker_ui.py:93-96 passes)"
+      - "3 seeded own Angel Haven 'Rock Haven · Pirate Gate' runs (exact stored key, not a shorthand) with Praxis -> after Start, #refShipSelect defaults to the Praxis option; 'You:' line shows the median and '3 runs'"
+      - "choosing 'All my ships' updates the line; #refTimeDelta text contains 'left to your median' and changes as the timer runs"
+      - "page.route stub /api/corp ok with site_times + a ship_sites Praxis/Angel Haven entry -> both corp lines shown"
+      - "stub 'unverified' / 404 / aborted request -> no corp lines, no error text, no pageerror"
+      - "Angel Hidden Hideaway run -> the site_helper_branches helper still mounts and #refTimeBox is present"
+      - "XSS payload fit label in seeded history -> inert in #refShipSelect (window.__xss None)"
+      - "no new node carries trigger-card / wave-composition / running-head; test_ship_ui.py:203 cache-bust passes"
+      - "with page.on('request') counting /api/corp calls: after the initial fetch on Start, a Sync ESI click and a cancel-completion during the same run (both in-page re-renders, no script reload) each trigger 0 additional /api/corp requests (run.id-keyed cache in REF_TIME_UI.fetch); a full browser page.reload() during the same run DOES trigger exactly 1 new /api/corp request (the in-memory cache is wiped by the reload, per DESIGN.REF_TIME_UI.fetch, so this is expected, not a regression); starting a new site after completing the first also triggers exactly 1 new /api/corp request"
+      - "full TEST_CMD: no failures beyond BASELINE"
+
+  BATCH_6:
+    title: EWAR schema + renderer (empty table)
+    files: [NEW:static/npc_ewar_data.js, NEW:static/npc_ewar.js, static/tracker.js, static/site_helper_branches.js, templates/react.html, static/react/main.tsx, NEW:static/stats_wave.css, NEW:tests/test_stats_wave_ui.py, README.md, static/react/app.js]
+    acceptance: "NpcEwar expands abbreviated wave names and renders sorted kill-first callouts + row badges from injected test tags (escaped, https-only links); the shipped empty table renders nothing; TEST_CMD no failures beyond BASELINE"
+    depends_on: []
+    EDITS:
+      1: "static/npc_ewar_data.js per DESIGN.EWAR.data_file (NPC_EWAR_TAGS = {})"
+      2: "static/npc_ewar.js per DESIGN.EWAR.logic_file/expand/priority/badges"
+      3: "tracker.js waveRows + renderWave hooks; site_helper_branches.js rowsHtml + wave-composition hooks (DESIGN.EWAR.hooks)"
+      4: "react.html script tags + -topic4 (DESIGN.EWAR.load); main.tsx:13 tracker-next-N+1; react.html:24 suffix -> -ewarui1; stats_wave.css .ewar-* (SHARED_FILE_RULES)"
+      5: "tests/test_stats_wave_ui.py EWAR tests (test data injected through page.evaluate only); README bullet (SHARED_FILE_RULES.README; the shipped table is empty, so word it as the renderer/infrastructure landing, not as visible NPC data yet); npm run build:frontend"
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "NpcEwar contract (expandNames/priorityList/priorityHtml/rowBadgesHtml via page.evaluate) per BATCH_6 acceptance_checks items 1-4", CONFIRM: RED}
+      qa-tester: {WHEN: after, CMD: *test_cmd}
+      code-reviewer: {WHEN: after qa PASS}
+      ux-reviewer: {WHEN: after code-review, MODE: VERIFY against DESIGN.EWAR (generic checklist; badge contrast + kill-first readability)}
+      browser-qa: {WHEN: after ux-reviewer, BOOT: BROWSER_QA_BOOT, FLOW: "inject test tags via page.evaluate -> start Angel Haven -> callout + badges per wave; Hidden Hideaway unaffected; with the empty table nothing renders"}
+    acceptance_checks:
+      - "NpcEwar.expandNames('Arch Gistii Hunter / Impaler / Raider') == ['Arch Gistii Hunter','Arch Gistii Impaler','Arch Gistii Raider']; 'Gist Warlord / War General' == ['Gist Warlord','Gist War General']; 'Gistii + Arch Gistii' == []; '' == []; 'Sentry Angel II' == ['Sentry Angel II']"
+      - "with test-injected NPC_EWAR_TAGS {'Arch Gistii Hunter':{tags:['web','scram'],src:'https://example.invalid/a'}, 'Gist Seraphim':{tags:['paint'],src:'https://example.invalid/b'}} and an Angel Haven 'Rock Haven · Pirate Gate' run (exact stored key, not a shorthand) on the 1st Reinforcement wave -> .ewar-priority lists Arch Gistii Hunter before Gist Seraphim; the matching .rat-row has .ewar-badge.ewar-scram and .ewar-web"
+      - "unknown tag ignored; src 'javascript:alert(1)' not rendered as a link; an NPC key containing <img onerror> renders escaped; source links carry rel='noopener noreferrer'"
+      - "a Hidden Hideaway row matching an injected key shows badges (integration of site_helper_branches.js)"
+      - "shipped empty table -> zero .ewar-priority and .ewar-badge nodes on every wave; test_tracker_ui.py:52 wave/trigger assertions pass unchanged"
+      - "npc_ewar.js request aborted via page.route -> wave helper still renders (guards)"
+      - "full TEST_CMD: no failures beyond BASELINE"
+
+  BATCH_7:
+    title: EWAR data for Angel Haven
+    files: [NEW:static/npc_ewar_data.js, templates/react.html, NEW:tests/test_stats_wave_ui.py, README.md]
+    acceptance: "every NPC_EWAR_TAGS entry is an Angel Haven name from DESIGN.ANGEL_HAVEN_NAMES traced to a researcher row with a source URL; the data-contract test passes; TEST_CMD no failures beyond BASELINE"
+    depends_on: [BATCH_6]
+    NOTE: "npc_ewar_data.js and test_stats_wave_ui.py already exist once BATCH_6 has run (they are marked NEW: only because BATCH_6 creates them)"
+    PRE: |
+      researcher: fetch https://eve-survival.org/?wakka=AngelHaven and https://wiki.eveuniversity.org/Angel_Haven (untrusted: each into its own new empty dir under the scratchpad; any Python reading them runs with -I; no project/user details in requests).
+      Output a table: exact NPC name | tags (scram/point/web/paint) | source URL | short evidence quote.
+      Rows ONLY for DESIGN.ANGEL_HAVEN_NAMES. A name with no source, or with sources that conflict, is omitted and listed under OPEN.
+      Name/composition mismatches vs site_data.js go in a separate list; site_data.js is not edited.
+    EDITS:
+      1: "static/npc_ewar_data.js -> one entry per researcher-confirmed row {tags, src}; nothing else"
+      2: "templates/react.html npc_ewar_data.js token -ewar1 -> -ewar2 (SHARED_FILE_RULES.STATIC_TOKENS)"
+      3: "tests/test_stats_wave_ui.py data contract via page.evaluate: every NPC_EWAR_TAGS key is produced by NpcEwar.expandNames over some row of SITE_DATA or HIDDEN_HIDEAWAY_BRANCHES; every tag is in EWAR_TAG_INFO; every src starts with https://; entry count == researcher confirmed rows"
+      4: "README.md 3-line how-to: add an NPC = one line in npc_ewar_data.js with source + token bump; new tag = EWAR_TAG_INFO entry + .ewar-<tag> CSS"
+    SUBAGENTS:
+      researcher: {WHEN: before implementation, TARGET: BATCH_7.PRE}
+      qa-tester: {WHEN: after, CMD: *test_cmd}
+      code-reviewer: {WHEN: after qa PASS, SCOPE: "data matches the researcher table 1:1"}
+      browser-qa: {WHEN: after code-review, BOOT: BROWSER_QA_BOOT, FLOW: "start Angel Haven (both variants) -> kill-first callout on every wave that holds a tagged NPC; source links open the cited pages"}
+    acceptance_checks:
+      - "researcher table attached to the batch report; every data entry traces to one row of it with a source URL"
+      - "no key outside DESIGN.ANGEL_HAVEN_NAMES; 'Angel capital spawn' never keyed"
+      - "the data-contract test passes; with real data at least one Angel Haven wave shows .ewar-priority (if the researcher confirms zero tagged NPCs, stop and report instead)"
+      - "full TEST_CMD: no failures beyond BASELINE"
+
+checklist:
+  - '- [x] BATCH_1: FIT_BY_SITE backend + /statistics route'
+  - '- [x] BATCH_2: FIT_BY_SITE /statistics page UI'
+  - '- [x] BATCH_3: SITE_LINES on the Dashboard chart'
+  - '- [x] BATCH_4: REF_TIME backend'
+  - '- [x] BATCH_5: REF_TIME tracker UI'
+  - '- [x] BATCH_6: EWAR schema + renderer'
+  - '- [x] BATCH_7: EWAR data for Angel Haven'
+
+# CRITIQUE-LOG
+# R1 HAS_CRITICAL C1 <B4/B5/B6 acceptance_checks used shorthand variant name "Rock" where the design requires the exact stored variant key, contradicting the exact-match SITE_TIMES.fn rule and tracker.js's exact-key lookup> -> fixed: reworded all three occurrences (B4 :418, B5 :443, B6 :471) to spell out the full key 'Rock Haven . Pirate Gate' with an explicit "exact stored key, not a shorthand" note. C2 <Q5/R5 said /api/corp fetches "once per site start" but DESIGN.REF_TIME_UI.fetch fired on every runningView render (page load, Sync ESI click, cancel-completion, refreshDashboard), multiplying ESI load beyond what R5 accounted for and losing the user's ref-ship selection on each re-render> -> fixed: REF_TIME_UI.fetch now specifies a module-level cache keyed by run.id, fetching only when run.id changes and re-rendering from cache otherwise, keeping the user's select choice across re-renders; Q5 and R5 reworded to match; added a B5 acceptance_check asserting 0 extra /api/corp requests on same-run reload/Sync ESI/cancel-completion
+# Fixed in R1 (MAJOR, non-blocking but fixed directly): M1 <Fit by Site select only offered sites with own rows, so a site only corp mates had run was unreachable for comparison, and the corp button/empty-state behavior with no own rows was unspecified> -> FIT_SITE_UI.select/corp_button/corp_rows now specify a union of own + corp-only sites, corp_button always rendered when corp_feature_enabled, and the empty-own-data message no longer suppresses the select/button. M2 <README privacy section (README.md:71-72) not updated for the new per-site fit/corp data consent-v2 and B4 expose> -> added one-sentence updates to B2 EDIT 5 (README.md:72) and B4 EDIT 4 (README.md:71), recorded in SHARED_FILE_RULES.README. M3 <CONSENT_V2 copy_append's "average time" read as contradicting the existing "Never shared: ... run times" line> -> reworded to "average site duration" in copy_append. M4 <CorpShareRow's share_fits_sites state only read once from boot props, so flipping the existing share_fits toggle in the same session could leave the per-site button showing a stale state> -> CONSENT_V2.ui now keeps share_fits_sites in component state, updated from every POST response including postFits. M5 <tests/conftest.py clean_runtime_data reset share_corp_stats/share_corp_fits/corporation_id but not the new share_corp_fits_version column, risking cross-test state leakage> -> B2 EDIT 4 now also resets share_corp_fits_version=0 in the same UPDATE
+# R1 ACCEPTED_RISKS (MINOR, not fixed this round): m2 B5 default-ship seed shape underspecified; m3 chart tooltip/legend innerHTML has no explicit esc() requirement (low risk, anomaly is server-validated); m4 /api/site-times failure path unspecified, must not read as "no history"; m6 B4 bounty_split_json seeding + own-vs-corp population mismatch undocumented; m8 Fit-by-Site select ranking/tie-break underspecified beyond "most runs first"; m9 new UI test file should use test_app base_url rather than copying other files' base_url stripping; m10 B5 renders cross-user corp strings via innerHTML with no dedicated security-reviewer pass; m11 B1/B4/B7 TEST_CMD rebuilds static/react/app.js, which isn't in their files lists, must be byte-identical or reported
+# Also fixed in R1 (MINOR, fixed directly): m1 INTAKE entry_points mislabeled the corp-sharing POST path; m7 B2 EDIT 3 referenced a CSS class, .statistics-page, that no element actually carries, corrected to .page-statistics; m12a Q0's stale "user may still pick /progression" alternative contradicted DESIGN_SOURCE's "final", reworded as historical context only; m12b feature D/B6 had no README bullet, added one to B6 EDIT 5 + files list
+# All R1 edits applied above the marker 2026-12-20; re-critique as a round-2 regression pass on the changed sections before hashing CLEAN
+# R2 HAS_CRITICAL C1 <the C1 fix itself was internally inconsistent: DESIGN.REF_TIME_UI.fetch said a full page reload wipes the in-memory cache and refetches once, but R5 and the BATCH_5 acceptance_check said a reload triggers 0 extra requests, making the gate unexecutable against a design-faithful implementation> -> fixed: split "in-page re-render" (Sync ESI click, cancel-completion: 0 extra requests) from "full browser page reload" (wipes the cache, refetches exactly 1) in both R5 and the BATCH_5 acceptance_check, so all three locations (DESIGN.fetch, R5, acceptance_check) now agree. C2 <BATCH_2's acceptance_check line 365 still quoted the pre-M1 empty-state text "No fit x site data for this period." without "yet.", drifting from the M1-revised DESIGN.FIT_SITE_UI.select text> -> fixed: updated the acceptance_check to the exact M1 string and scoped it to corp_feature_enabled=false (the case with no button at all)
+# Fixed in R2 (MAJOR, non-blocking but fixed directly): M1's new "own+corp-site union" select behavior had no acceptance_check exercising the zero-own-rows path -> added a BATCH_2 acceptance_check seeding zero own rows with corp_feature_enabled=true, stubbing a corp-only site, clicking #fitSiteCorpBtn, and asserting that site becomes selectable and renders its corp rows
+# R2 ACCEPTED_RISKS (MINOR, not fixed): M-Q5, Q5_CORP_COMPARE_LOAD's "once per run" summary is imprecise for the full-browser-reload-mid-run case (refetches once more there); non-blocking since Q5 is a decision summary, not a test gate, and the three normative locations (DESIGN.fetch, R5, BATCH_5 acceptance_check) already agree precisely
+# R3 CLEAN HASH=1ba9c32f25510e17c920cded6d2eb1ec357121bc79c1d0f1d31c4ca6b162614a
+

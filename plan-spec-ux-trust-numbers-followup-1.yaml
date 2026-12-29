@@ -1,0 +1,475 @@
+# plan-spec-ux-trust-numbers-followup-1.yaml
+plan: ux-trust-numbers-followup-1
+parent: ux-trust-numbers
+CRITIQUE_REQUIRED: true
+REPO: /home/zeno/projects/eve-ratting-tracker-fork   # work branch feat/dashboard-start, created in SETUP from main @ 42fe93a (= origin/main), tree clean except untracked plan-specs
+GOAL: >-
+  The Dashboard is the first menu item and the start page (/), the Tracker lives at /tracker, and an
+  open session is no longer invisible: the Dashboard shows a banner with start time, runs so far, the
+  running site if any, and Resume / End session. Sessions are never closed automatically.
+
+EXECUTION_NOTES:
+  - main session executes every batch itself, in checklist order; there is no build subagent
+  - >-
+    all work happens on the local branch feat/dashboard-start (INTERVIEW Q8, created in SETUP). Never
+    push, rebuild or deploy production inside this plan; the user must ask for that per turn (DF6)
+  - no per-batch commits; commit only when the user asks, with the attribution line of the executing session
+  - the decision log lives in the gitignored ROOT/.claude-docs (C2/C3/C4 are main's)
+  - >-
+    CACHE_BUST: every batch that edits static/react/main.tsx rebuilds static/react/app.js and bumps the
+    app.js token in templates/react.html:21 (now -trust29) to -trust30, -trust31, ... (pattern
+    \?v=.+-[a-z]+\d+$, tests/test_ship_ui.py:203-214). tracker.js edits bump tracker-next-20 in
+    main.tsx:15. next_update_v2.js edits bump prod-ui-4 in static/eve_shell.js:6 AND, because
+    eve_shell.js itself changed, prod-next-update-4 in templates/react.html:23. app.css edits bump
+    app-2 in templates/react.html:7
+  - >-
+    SNAPSHOT (durable, for ROLLBACK): before BATCH_1 (name after-BATCH_0) and after each batch passes its
+    gates (after-BATCH_n), run from ROOT:
+    idx="$(git rev-parse --git-path ux-trust-f1.index)"; rm -f "$idx";
+    GIT_INDEX_FILE="$idx" git read-tree HEAD;
+    GIT_INDEX_FILE="$idx" git add -A -- . ':(exclude)plan-spec-*.yaml';
+    sha=$(git commit-tree "$(GIT_INDEX_FILE="$idx" git write-tree)" -p HEAD -m "ux-trust-numbers-followup-1 snapshot after-BATCH_n");
+    git update-ref refs/ux-trust-f1/after-BATCH_n "$sha"; rm -f "$idx".
+    Own namespace: the parent's refs/ux-trust/* are not touched. Refs are deleted only when the user says so
+  - >-
+    TESTS_UPDATED lists the existing tests a batch may change; a test is changed only where the batch
+    deliberately changes that route, order or text, never weakened to make it pass
+  - >-
+    a "NEW:" path in files is created by that batch
+
+PREREQ_AGENTS:
+  product-owner: NOT_NEEDED (user supplied scope and ranking)
+  ux-designer: >-
+    NOT_NEEDED: content and buttons of the banner are the user's answer (INTERVIEW Q3); its look reuses
+    .session-strip (tracker.js renderSession) and its dialog reuses the History SessionEditModal pattern;
+    ux-reviewer verifies against DESIGN.BANNER and DESIGN.END_DIALOG
+
+INTAKE:
+  entry_points:
+    - GET / (app.py:1380-1386, today the Tracker), GET /dashboard (app.py:1398-1402), new GET /tracker
+    - POST /api/session/end (app.py:1914-1928) and POST /api/session/{sid} (app.py:1936-1944)
+    - static/react/main.tsx Shell nav (13), TrackerPage (15), DashboardPage (17), HistoryPage empty state (46), SessionEditModal (49), App router (91)
+    - static/next_update_v2.js:19 patchDashboard, loaded by static/eve_shell.js:6
+    - static/tracker.js endSession (717-721)
+    - tests/conftest.py:178, the shared page fixture that lands on the Tracker today
+  out_contracts:
+    - "GET / answers the Dashboard boot (page dashboard, perf, version, account) and gains open_session (BATCH_4); GET /tracker answers today's Tracker boot unchanged (page tracker, data, config_ok, version, account)"
+    - "GET /dashboard answers 302 to / (literal ?days=7 kept, everything else dropped); GET /?view=settings keeps its 302 to /settings"
+    - "boot page ids and .page-<id> classes stay tracker and dashboard; DOM ids used by tests stay"
+    - "/api/dashboard is unchanged; accounts.py is unchanged"
+    - "POST /api/session/end: 200/404/409 as today, plus 400 for invalid values and an optional session_id (409 when it is not the open session); a payload without session_id behaves as today"
+    - "POST /api/session/{sid}: 200/404 as today, plus 400 for invalid values"
+  acceptance_oracles:
+    - each batch's acceptance line plus TEST_CMD under TEST_PASS_RULE
+    - browser-qa flows on BROWSER_QA_BOOT for the user-facing batches
+  dependencies:
+    - no new packages, no schema change
+    - disposable postgres:16 test container and the Playwright chromium already used by tests/conftest.py
+  rollback: see ROLLBACK; every batch is restorable from refs/ux-trust-f1/after-BATCH_n; no stored data changes shape
+
+INTERVIEW:
+  source: run by the main session with the user; resolved answers relayed in main's spawn prompt
+  questions:
+    - id: Q1
+      topic: scope
+      q: What does this follow-up cover?
+      a: >-
+        The Dashboard session indicator spec, and also: "Dashboard should be first menu point and start
+        page!, not on 3rd".
+    - id: Q2
+      topic: product_decision
+      subtopic: navigation and URLs
+      q: Where does the Tracker live once Dashboard becomes the start page?
+      a: >-
+        Dashboard at /, Tracker at /tracker. Sidebar order: Dashboard, Tracker, History, Statistics,
+        Pilots, Settings. Every old / Tracker bookmark or link now shows the Dashboard (accepted).
+        Where a flow means the tracker it points to /tracker.
+      refs: ux-trust-numbers#9
+      recheck: adapted
+      applies_when: sidebar order and page URLs from BATCH_1 on; the six-item set, Corp dissolved and the section tabs stay valid
+    - id: Q3
+      topic: outcome
+      subtopic: open-session indicator
+      q: What should the open-session indicator do on Dashboard?
+      a: >-
+        Banner with Resume / End now. At the top while a session is open: start time, number of runs so
+        far, and a running site if any; Resume links to /tracker, End session reuses the existing
+        end-session flow, loot and salvage values stay as today. No banner when no session is open.
+      refs: ux-trust-numbers#19
+      recheck: adapted
+      applies_when: the Dashboard from BATCH_4 on; the in-progress chart point/row named in that record is not part of it (DF2)
+    - id: Q4
+      topic: product_decision
+      subtopic: auto-close
+      q: Auto-close a session after how many idle hours? (idle = no site started or finished)
+      a: No auto-close, only the indicator.
+    - id: Q5
+      topic: priority
+      q: Priority order for this follow-up, most important first?
+      a: Dashboard first/start page, then indicator.
+    - id: Q6
+      topic: scope
+      subtopic: session value guard (BATCH_3)
+      q: >-
+        The plan adds a small safety batch: End-session and session-edit reject non-finite or absurdly
+        large loot/salvage values (otherwise one bad value can break your own History/Dashboard).
+        Include it?
+      a: >-
+        Include it. Guard on both /api/session/end and /api/session/{sid}, plus the History
+        SessionEditModal.
+    - id: Q7
+      topic: scope
+      subtopic: older deferred items ux-trust-numbers#DF10 and ux-trust-numbers#DF11
+      q: >-
+        Two older open follow-ups are still in the log: React rewrite of the legacy charts (DF10) and
+        folding Statistics into Dashboard (DF11). Keep both deferred?
+      a: Keep both deferred. Statistics stays its own menu item.
+    - id: Q8
+      topic: product_decision
+      subtopic: branch
+      q: Which branch should this follow-up be built on?
+      a: New branch feat/dashboard-start from main.
+  open_questions: []
+
+DESIGN:
+  ROUTES:
+    "/": "Dashboard. ?view=settings still answers 302 /settings first. days is read leniently: 7 only when the query is literally 7, else 30; an odd value never gives 422 on the start page (A5)"
+    /tracker: today's home handler moved unchanged, title Tracker; ?view=settings is not handled here
+    /dashboard: >-
+      302 to / or /?days=7, constant Location strings (same convention as /corp and /progression,
+      app.py:2064-2068 and 2232-2234). Chosen over serving the page at both URLs because the App router,
+      next_update_v2.js and tests/tools then check one path; old bookmarks keep working
+    legacy_patcher: >-
+      next_update_v2.js:19 keys on location.pathname=='/dashboard'; it changes to '/' in the SAME batch
+      as the route move. Kept keyed on the path (one string, no new mechanism); the React rewrite stays
+      ux-trust-numbers#DF10
+  LINK_AUDIT:   # decision per place that means "/"; BATCH_2 pins them with tests
+    to_tracker:
+      - main.tsx:46 History empty state "Start tracking" -> /tracker
+      - "main.tsx:17 Dashboard empty state \"Complete a session to populate recent runs.\" gains the link \"Open Tracker\" -> /tracker (a new account now lands here first and needs the way to its first site)"
+      - banner Resume -> /tracker (BATCH_4)
+    stays_start_page:
+      - "accounts.py:259 (login while signed in) and accounts.py:435 (OAuth callback, login and connect): / = Dashboard. Login means the start page; the callback does not know where connect was pressed, and the Dashboard shows the connected characters and the open-session banner"
+      - "main.tsx:9 logout and static/account.js:14 (401): / renders the login page for a signed-out visitor"
+      - launcher.py opens http://127.0.0.1:8000/ = start page
+  BANNER:
+    data: >-
+      server-side in the / boot, no extra request. open_session = null, or {id, started_at, sites
+      (completed runs), run_loot, run_salvage, active, open_count}; active = null or {anomaly, variant,
+      is_paused} of the run with this session_id and status 'active' (the same predicate as the 409 in
+      /api/session/end); open_count = number of this user's sessions with status 'active', this one
+      included. Uses active_session(c) so banner and endpoint always mean the same session
+    several_open: >-
+      the banner describes the newest open session only (A10); ending it reveals the next older one after
+      the reload, until none is left
+    place: first child inside the Dashboard Shell, above .metric-grid; section#openSessionBanner, class "session-strip open-session-banner", aria-label "Open session"
+    text:
+      - "Session #<id> is still open"
+      - "Started <localDateTime> (title = tzTitle()) · <relative> · <n> completed site(s); with 0 the last part reads \"no completed sites yet\""
+      - "with a running site: \"Running now: <anomaly>\" plus the variant if set, plus \"(paused)\" if paused"
+      - "with open_count above 1: \"1 more open session\", from 3 on \"<open_count - 1> more open sessions\""
+    buttons:
+      - a#openSessionResume "Resume" href /tracker (primary)
+      - "button#openSessionEnd \"End session\"; while a site runs it is disabled with the visible text \"Complete or discard the running site first.\""
+    none: no element at all when open_session is null
+    css: new app.css section "open_session_banner"; every new selector starts with .open-session-banner; wraps to stacked rows at 375px, buttons at least 40px high
+  END_DIALOG:
+    form: >-
+      React EndSessionModal in main.tsx on the existing Modal and IskInput helpers, same content as
+      tracker.js showEndSession (707-715): hint "Value of everything not yet entered per site.", the
+      "Already entered per site this session" line only when run_loot or run_salvage is non-zero, ids
+      #lootValue #salvageValue #sessionNote #finishSession #endSessionCounted (never on one page with the
+      tracker dialog), button "Complete Session"
+    submit: >-
+      POST /api/session/end with {session_id, loot_value, salvage_value, notes}; button disabled while
+      sending; 200 -> location.reload(); any other answer or a network error keeps the dialog and the
+      typed values and shows the server's error text inline (role alert); closing the dialog after a 404
+      or 409 reloads the page so a stale banner corrects itself
+    keyboard: focus on the loot field when opened, Escape and x close without a request, focus returns to #openSessionEnd
+  SESSION_VALUES:   # BATCH_3
+    - one helper for both endpoints, checked before any database write
+    - "body must be a JSON object; loot_value and salvage_value finite and <= 1e15, else 400 with the same texts as /api/run/{rid}/bonus (app.py:1618-1660)"
+    - "order per value: money(raw), then math.isfinite, then <= 1e15, and only then the clamp max(0, v). Clamping first (as /bonus does) would store NaN and -1e999 as a silent 0"
+    - "400 instead of 500 or a silent 0: NaN, 1e999, -1e999, a 400-digit integer (float() raises OverflowError), unparsable values, a malformed body, notes that are neither a string nor null"
+    - "missing keys = 0 and finite negative = 0 as today; notes: null stays allowed and is stored as an empty note; notes stripped as today"
+    - "/api/session/end only: optional session_id; present and different from the open session -> 409 \"This session is no longer open. Reload the page.\" and nothing is written"
+    - tracker.js endSession and main.tsx SessionEditModal show the server's error text (endSession ignores failures today, so a new 400 would look like a dead button); the dialog stays open with its values
+
+SETUP:   # main session, before BATCH_1; nothing touches production
+  - git switch -c feat/dashboard-start main   # first step; stop and report if main is no longer 42fe93a or tracked files are modified
+  - >-
+    docker run -d --rm --name eve-tracker-test-pg2 -e POSTGRES_USER=tracker_test
+    -e POSTGRES_PASSWORD=test_only_password -e POSTGRES_DB=tracker_test -p 127.0.0.1:55433:5432 postgres:16
+    (disposable; reuse if already running; NEVER point tests at production)
+  - BASELINE - run TEST_CMD once before any edit and record the failing node ids; judge them by TEST_PASS_RULE, else stop and report
+  - >-
+    FAILPOINT - run the KNOWN_FAILURES test alone and confirm that it fails at the FAILPOINT written
+    there; BATCH_1 edits line 18 of this test
+
+TEST_CMD: &TEST_CMD >-
+  cd /home/zeno/projects/eve-ratting-tracker-fork && npm run build:frontend &&
+  { ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55433/tracker_test
+  .venv/bin/python -m pytest tests -q --ignore=tests/test_accounts.py;
+  ACCOUNT_TEST_POSTGRES_URL=postgresql://tracker_test:test_only_password@127.0.0.1:55433/tracker_test
+  .venv/bin/python -m pytest tests/test_accounts.py -q; }
+TEST_PASS_RULE: >-
+  both pytest invocations always run as written and deselect nothing (no --deselect, no -k). PASS iff the
+  build succeeds and every failing node id is the KNOWN_FAILURES test failing at its FAILPOINT, or is in
+  FLAKY_SEEN and passes 3 of 3 when rerun alone; every other failure is a FAIL. qa-tester quotes failing
+  ids verbatim. BATCH_1 edits the KNOWN_FAILURES test, so it also runs it alone and shows that it still
+  fails at FAILPOINT. The KNOWN_FAILURES test and the FLAKY_SEEN tests are never a batch oracle.
+  tests/test_tracker_ui.py::test_esi_failure_health_layout_and_unconfigured_state is a normal gate: it
+  passes on 42fe93a and must pass after every batch.
+KNOWN_FAILURES:   # exactly one test
+  - test: tests/test_prod_v3.py::test_global_navigation_shell_clock_and_sync
+    FAILPOINT: "tests/test_prod_v3.py:21, alignItems of .page-tracker .topbar-right, 'flow-start' == 'flex-start'"
+FLAKY_SEEN:   # recorded in ux-trust-numbers#17, #23, #24, #27; the first one was listed as a known failure in the parent plan and passes on 42fe93a
+  - tests/test_corp_ui.py::test_fit_toggle_visibility_and_persistence
+  - tests/test_tracker_ui.py::test_history_escalation_editing_persists_and_pending_clears_value
+  - tests/test_corp_ui.py::test_corp_sharing_toggle_defaults_off_and_persists
+  - tests/test_stats_wave_ui.py::test_ref_time_corp_lines_when_corp_ok
+  - tests/test_trust_ui.py::test_start_form_requests_corp_at_most_once_per_page_load
+
+BROWSER_QA_BOOT:   # never real SSO; 127.0.0.1:8000 is taken on this host
+  - workdir = new empty dir under the session scratchpad; copy app.py, accounts.py, static, templates into it (as tests/conftest.py)
+  - >-
+    env as tests/conftest.py: TRACKER_HOST=127.0.0.1, TRACKER_DB_PATH=<workdir>/ratting_tracker.db,
+    DATABASE_URL="", APP_ACCESS_KEY="", TRACKER_PORT=<free port, never 8000>, EVE_CLIENT_ID=test-client-id,
+    EVE_CLIENT_SECRET="", EVE_CALLBACK_URL=http://127.0.0.1:<port>/callback,
+    ESI_AUTO_SYNC_INITIAL_DELAY_SECONDS=3600, ESI_SHIP_DETECT=0, CORP_OPTIN_AFFILIATION=0
+  - start /home/zeno/projects/eve-ratting-tracker-fork/.venv/bin/python app.py with cwd=workdir; wait for GET /health 200
+  - >-
+    seed as tests/conftest.py (user 1, auth session token + csrf, character 90000001) plus one ended
+    session with 2 complete runs, loot and salvage in the last 7 days; BATCH_4 adds two open sessions,
+    the older one inserted first - started 6 days ago with 3 complete runs, one of them with per-site
+    loot, then started yesterday with 1 complete run; cookie tracker_session=<raw token> on 127.0.0.1
+  - never click Sync ESI; stop only the server process it started; delete the workdir afterwards
+
+ASSUMPTIONS:
+  A1: VERIFIED app.py:1398-1402 the Dashboard boot is built server-side (perf from session_performance), so open_session can ride in the same response without a request
+  A2: >-
+    VERIFIED next_update_v2.js:19 is the only legacy script keyed on the Dashboard or Tracker path;
+    eve_shell.js, v10_compat.js, dashboard_beta.js, account.js, site_selector.js, npc_ewar.js, tracker.js
+    do not read location.pathname for them; app.css scopes by .page-tracker/.page-dashboard classes, not
+    paths. Without the change the Total ISK panel would vanish without any error
+  A3: >-
+    VERIFIED API tests do not follow redirects (httpx.Client default, TestClient follow_redirects=False)
+    and read the /dashboard boot directly, so a 302 breaks them; Playwright goto and the browser-side
+    fetch in tests/test_trust_ui.py:212 follow it
+  A4: VERIFIED accounts.py:215-228 every GET outside /login, /callback, /health, /static/, /art/ gets the login page without a session, so /tracker is protected without an accounts.py change
+  A5: VERIFIED app.py:1399 declares days:int, so /dashboard?days=abc is a 422 today; session_performance (app.py:1216) only knows 7 and 30. No test pins the 422
+  A6: >-
+    VERIFIED tests/conftest.py:178 opens base_url for every UI test and most tests act on the Tracker from
+    there (also after page.reload()); pointing this one line at /tracker keeps them valid. The only other
+    navigations that mean the Tracker at / are test_prod_v3.py:18, test_tracker_ui.py:299, test_trust_ui.py:756
+  A7: VERIFIED tools/css_fingerprint.py:59-60 opens / and only captures the tracker states if #startBtn exists, so it would skip them silently after the move
+  A8: VERIFIED app.py:1914-1944 neither session endpoint checks for finite or bounded values, while app.py:1240 adds loot_value/salvage_value of ended sessions into the Dashboard totals
+  A9: VERIFIED tracker.js:717-721 endSession does nothing when the answer is not ok; main.tsx:49 alerts a fixed text
+  A10: >-
+    VERIFIED app.py:653 active_session returns the newest open session of the user and ensure_session
+    (654) reuses it, so the normal flow opens only one. More than one is a real case, not a hypothetical
+    one: production holds two sessions with status active, from 21 and 22 Dec (ux-trust-numbers#19; the
+    record does not say whether both belong to one account). Ending the newest reveals the older one,
+    and until that is ended too a new site at /tracker is attached to it. BATCH_4 shows the count and
+    tests two open sessions
+  A11: VERIFIED app.py:1900-1908 discarding a run does not end its session, so a session with zero completed runs can be open; the banner covers it ("no completed sites yet") and History handles it as today
+  A12: VERIFIED app.py:1220-1232 only ended sessions with runs count in the Dashboard figures and ended_at is the last run's end; ending an old session can therefore add it to the period or fall outside it
+  A13: VERIFIED main.tsx:6 has localDateTime and relative; main.tsx:30-31 has Modal and IskInput (digits only); Modal itself has no Escape or focus handling
+  A14: >-
+    PARTLY VERIFIED on 42fe93a: tests/test_prod_v3.py::test_global_navigation_shell_clock_and_sync is the
+    only known failure (tests/test_prod_v3.py:21); the ESI health test passes 5 of 5 and the fit-toggle
+    test passes. The last recorded run (744 passed, 1 failed that was flaky, ux-trust-numbers#27) had
+    left out 3 tests, since 748 are collected without test_accounts. UNVERIFIED: one full run without
+    deselection; expected 747 passed and 1 failed, plus 14 passed in test_accounts. SETUP BASELINE
+    settles it before any edit
+  A15: UNVERIFIED whether production already stores a non-finite session value; BATCH_3 only stops new ones. A read-only count belongs to the deploy step (DF6)
+
+RISKS:
+  R1: "an old tab or bookmark at / that meant the Tracker shows the Dashboard, also mid-run after a reload. Accepted by the user; the banner names the running site and Resume is one click (BATCH_4), so BATCH_1 and BATCH_4 should ship together"
+  R2: "Total ISK panel vanishes silently if the path string or one of the two cache tokens is forgotten. Oracle in BATCH_1: #totalIskPanel visible at /"
+  R3: "tests that pass for the wrong reason after the move (privacy walk reading an empty 302 body, login checks). BATCH_1 adds /tracker to these lists with a positive __BOOTSTRAP__ control"
+  R4: "a Dashboard tab left open for days ends a different session than the one shown. The session_id check (BATCH_3) turns that into a 409 without a write"
+  R5: "users type loot twice (per site and at session end). The dialog keeps the tracker's \"Already entered per site\" line"
+  R6: "the finite guard rejects a value that was accepted before. Only above 1,000 trillion ISK or non-finite; the message is shown in all three dialogs"
+  R7: "the Total ISK panel says 7-day total next to 30-day cards on the bare start page. Existing and labelled, but seen more often now (DF3)"
+  R8: "the banner is a snapshot from the page load: a site started or a session ended in another tab shows only after a reload, although MainHUD already polls /api/dashboard every 30s (main.tsx:10). Accepted: ending from a stale banner answers 404 or 409 without a write (R4) and the reload corrects it; refresh on focus is DF7"
+
+BATCHES_NOTE: order 1, 2, 3, 4; BATCH_3 comes before BATCH_4 because the banner sends session_id and relies on the 400/409 answers
+batches:
+  BATCH_1:
+    title: Dashboard at /, Tracker at /tracker, sidebar order
+    files: [app.py, static/react/main.tsx, static/react/app.js, static/next_update_v2.js, static/eve_shell.js, templates/react.html, tools/css_fingerprint.py, tests/conftest.py, tests/test_routes_nav.py, tests/test_accounts.py, tests/test_tracker_ui.py, tests/test_prod_v3.py, tests/test_trust_ui.py, tests/test_corp_ui.py, tests/test_income_regressions.py, tests/test_run_loot.py, tests/test_trust_estimate.py, tests/test_release_v4.py, tests/test_tracker_api.py]
+    edits:
+      - tests first - change tests/test_routes_nav.py and see it fail for the right reason, then the code
+      - app.py routes per DESIGN.ROUTES (/, /tracker, /dashboard)
+      - main.tsx nav array order Dashboard /, Tracker /tracker, History, Statistics, Pilots, Settings; App router /tracker -> TrackerPage, fallback -> DashboardPage; the two period links -> /?days=7 and /?days=30
+      - next_update_v2.js:19 path string '/'; eve_shell.js token prod-ui-5; react.html eve_shell token prod-next-update-5
+      - css_fingerprint.py - PAGES /dashboard becomes /tracker; the tracker states open /tracker and fail loudly when #startBtn is missing
+      - conftest.py:178 opens base_url + "/tracker"
+      - CACHE_BUST app.js -trust30
+    TESTS_UPDATED: >-
+      test_routes_nav.py - redirect list gains /dashboard -> /, /dashboard?days=7 -> /?days=7,
+      /dashboard?days=30&x=1 -> /; anonymous list gains /tracker and /dashboard; SHELL_PATHS, NAV, ACTIVE in
+      the new order with / = Dashboard, /tracker = Tracker, /dashboard = Dashboard; lines 95, 112, 140 -> /;
+      the tuple at lines 188-189 (test_old_urls_land_on_new_homes) gains /dashboard -> / and
+      /dashboard?days=7 -> / with query days=7; line 218 gains /tracker.
+      test_accounts.py:108 walk gains /tracker, :163-166 gains /tracker, :192 also checks /tracker.
+      test_tracker_ui.py:299, test_prod_v3.py:18, test_trust_ui.py:756 -> /tracker.
+      Lists in test_trust_ui.py:745, 766, 823 and test_corp_ui.py:276 - /dashboard becomes /tracker.
+      /dashboard -> / (days=7 kept) in test_tracker_ui.py:207,355,374; test_trust_ui.py:167,252,259,420,752,774;
+      test_income_regressions.py:49,101,127,149; test_run_loot.py:242; test_trust_estimate.py:558,575,595;
+      test_release_v4.py:181; test_tracker_api.py:262
+    NEW_TESTS: >-
+      in test_routes_nav.py - test_start_page_is_dashboard_and_tracker_has_its_own_route (boot page ids,
+      titles, /?days=abc and /?days=7 answer 200 with perf.days 30 and 7) and
+      test_total_isk_panel_on_start_page (#totalIskPanel visible at / and at /?days=7)
+    acceptance: >-
+      signed in, / boots page dashboard and /tracker boots page tracker with a working #startBtn; the
+      sidebar reads Dashboard, Tracker, History, Statistics, Pilots, Settings with exactly one active item
+      on every page; /dashboard and /dashboard?days=7 answer 302 to / and /?days=7; /?view=settings still
+      answers 302 /settings; #totalIskPanel is visible at /; anonymous /tracker gets the login page
+      without __BOOTSTRAP__; test_esi_failure_health_layout_and_unconfigured_state passes with its line
+      299 on /tracker; the edited KNOWN_FAILURES test still fails only at its FAILPOINT
+    depends_on: []
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after qa-tester, FOCUS: "every consumer of / and /dashboard, cache tokens, tests not weakened"}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "generic checklist on navigation and start page"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "BROWSER_QA_BOOT; open /, use every sidebar item, 7/30 day buttons, old /dashboard?days=7, start and complete a site at /tracker, reload there; 375px and desktop; console clean"}
+
+  BATCH_2:
+    title: links and flows that mean the Tracker
+    files: [static/react/main.tsx, static/react/app.js, templates/react.html, README.md, tests/test_routes_nav.py, tests/test_accounts.py]
+    edits:
+      - main.tsx:46 "Start tracking" -> /tracker; main.tsx:17 empty state gains the link "Open Tracker" -> /tracker (DESIGN.LINK_AUDIT)
+      - README "How to Use" steps 1, 4, 8 - the app opens on the Dashboard, the Tracker is the second menu item, an ended or forgotten session is closed from the Tracker (the banner sentence is added in BATCH_4)
+      - README "How to Use" step 3 "In Characters" -> "In Pilots"; step 10 "Progression" -> Progression under Pilots (both menu names are gone since the parent plan)
+      - no change to accounts.py, account.js, launcher.py; the decisions in LINK_AUDIT.stays_start_page are pinned by tests
+      - CACHE_BUST app.js -trust31
+    NEW_TESTS: >-
+      test_routes_nav.py - test_links_that_mean_the_tracker (empty /history "Start tracking" and empty /
+      "Open Tracker" both land on /tracker with #startBtn visible) and
+      test_only_the_dashboard_nav_item_links_to_start (main.tsx holds no other "/" href).
+      test_accounts.py - login and connect answer 303 with location "/", and / then boots page dashboard;
+      after logout / shows the login page
+    acceptance: >-
+      an account without sessions reaches #startBtn in one click from the start page and from History; no
+      in-app link that means the Tracker points to /; login, connect and logout targets are asserted;
+      README "How to Use" names only menu items that exist
+    depends_on: [BATCH_1]
+    SUBAGENTS:
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "generic checklist on the two empty states"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "BROWSER_QA_BOOT without seeded runs; / -> Open Tracker, /history -> Start tracking, log out"}
+
+  BATCH_3:
+    title: session endpoints reject bad values and the wrong session
+    why_included: >-
+      the user chose to include it (INTERVIEW Q6). BATCH_4 adds a second caller of /api/session/end, and the values land in the totals of what is now
+      the start page (A8); the same guard already exists on /api/run/{rid}/bonus
+    files: [app.py, static/tracker.js, static/react/main.tsx, static/react/app.js, templates/react.html, NEW:tests/test_session_values.py, tests/test_tracker_ui.py]
+    edits:
+      - app.py per DESIGN.SESSION_VALUES, both endpoints
+      - tracker.js endSession and main.tsx SessionEditModal show the server's error text
+      - CACHE_BUST tracker-next-21, app.js -trust32
+    NEW_TESTS: >-
+      tests/test_session_values.py (fixtures of tests/test_run_loot.py, SQLite and Postgres) - for both
+      endpoints NaN, 1e999, "1e999", -1e999, a 400-digit integer, 1e16, "abc", a list body, a malformed
+      body and notes as a number or list give 400 and leave the row and the open state unchanged; 1e15,
+      missing keys, finite negative values and notes null give 200 and store what they store today;
+      session_id right, wrong, missing. tests/test_tracker_ui.py - a rejected End Session and a rejected save in
+      the History SessionEditModal each show the server's message and keep the typed values
+    acceptance: >-
+      no request can store a non-finite or >1e15 session value; a rejected request changes nothing; a wrong
+      session_id gives 409; the existing session tests (test_tracker_api.py:138-148, 244-258,
+      test_tracker_ui.py:310-324) pass unchanged; the tracker dialog and the History SessionEditModal show
+      the error
+    depends_on: [BATCH_2]
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "DESIGN.SESSION_VALUES as tests/test_session_values.py; confirm RED"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after qa-tester, FOCUS: "input validation before write, user scoping of session_id, no 500 on malformed bodies"}
+      code-reviewer: {WHEN: after qa-tester}
+
+  BATCH_4:
+    title: open-session banner on the Dashboard
+    files: [app.py, static/react/main.tsx, static/react/app.js, static/app.css, templates/react.html, README.md, NEW:tests/test_open_session_banner.py, tests/test_accounts.py]
+    edits:
+      - app.py helper for open_session, added to the / boot (DESIGN.BANNER.data)
+      - main.tsx OpenSessionBanner at the top of DashboardPage and EndSessionModal (DESIGN.BANNER, DESIGN.END_DIALOG)
+      - app.css section open_session_banner
+      - README step 8 - a session left open is shown on the Dashboard and can be ended there
+      - CACHE_BUST app.js -trust33, app.css app-3
+    NEW_TESTS: >-
+      tests/test_open_session_banner.py - boot open_session null without a session; id, started_at, sites,
+      run_loot and run_salvage equal the seeded session and /api/dashboard session; active filled and
+      is_paused right while a site runs; UI - no banner without a session; text and Resume -> /tracker; End
+      disabled with the reason while a site runs; End with loot and salvage stores them, banner gone after
+      the reload, Sessions card +1; Escape sends no request; ended elsewhere (404) and a different open
+      session (409) show the message, store nothing and reload on close; no horizontal overflow at 375px.
+      Two open sessions seeded - boot describes the newest with open_count 2 and the banner reads
+      "1 more open session"; End stores the values on the newest only and leaves the older row unchanged;
+      after the reload the banner shows the older one without that line; ending it removes the banner.
+      Three open sessions read "2 more open sessions"; one open session shows no such line.
+      tests/test_accounts.py - user B's / never contains user A's open session, running site or open_count
+    acceptance: >-
+      with an open session the banner shows start time, completed sites and the running site; Resume opens
+      /tracker; End session stores the same fields as the tracker dialog, then the banner disappears or,
+      with more than one session open, shows the next older one; the number of further open sessions is
+      visible while there is more than one; without an open session no #openSessionBanner exists; loading / makes no request that BATCH_3 did not make;
+      nothing ever ends a session without the user's click
+    depends_on: [BATCH_1, BATCH_3]
+    SUBAGENTS:
+      test-writer: {WHEN: before implementation, TARGET: "DESIGN.BANNER.data contract and the UI cases above; confirm RED"}
+      qa-tester: {WHEN: after, CMD: *TEST_CMD}
+      security-reviewer: {WHEN: after qa-tester, FOCUS: "open_session query scoped to the user, stored site names rendered as text"}
+      code-reviewer: {WHEN: after qa-tester}
+      ux-reviewer: {WHEN: after code-reviewer, MODE: "VERIFY against DESIGN.BANNER and DESIGN.END_DIALOG; also the BATCH_3 error texts"}
+      browser-qa: {WHEN: after ux-reviewer, FLOW: "BROWSER_QA_BOOT with the two open sessions; read banner (newest, 1 more open session), Resume, start a site, back to / (End disabled), complete it, End session with loot from the banner, the 6-day-old session appears, end it too, banner gone, check totals and History; reload; 375px and desktop; console clean"}
+
+PRIORITY:
+  ranked:
+    - "1 BATCH_1 - Dashboard first menu item and start page"
+    - "2 BATCH_2 - start page follow-through: links that mean the Tracker"
+    - "3 BATCH_4 - open-session indicator"
+    - "4 BATCH_3 - guard on the endpoint the indicator uses"
+  note: the user ranked start page before indicator (INTERVIEW Q5) and included BATCH_3 later (Q6) without ranking it against them, so it stands last; it still runs before BATCH_4, which depends on it
+
+ROLLBACK:
+  - no branch commits during the plan; before BATCH_1 and after each passed batch a durable snapshot ref refs/ux-trust-f1/after-BATCH_n is written (EXECUTION_NOTES SNAPSHOT)
+  - >-
+    roll back to the state after BATCH_k (k = 0 means before the plan), from ROOT: (1) snapshot the
+    current state the same way as refs/ux-trust-f1/pre-rollback-<n>; (2) delete the files added since k:
+    git diff --name-only --diff-filter=A refs/ux-trust-f1/after-BATCH_k refs/ux-trust-f1/pre-rollback-<n>
+    | xargs -r rm --; (3) git restore --source=refs/ux-trust-f1/after-BATCH_k --worktree -- .
+    ':(exclude)plan-spec-*.yaml'; (4) re-run TEST_CMD to confirm
+  - no schema or data migration; sessions ended through the banner are ordinary ended sessions and stay valid under the old code
+  - after a rollback /tracker is a 404 again, so /tracker bookmarks made in between stop working; / and /dashboard behave as before
+
+OUT_OF_SCOPE:
+  - "DF1: wont: auto-closing a session after idle hours (user chose the indicator only; revisit only if forgotten sessions remain a problem)"
+  - "DF2: product-debt: open session as an in-progress chart point or inside the Dashboard totals (banner only; totals keep counting ended sessions)"
+  - "DF3: product-debt: Total ISK panel defaults to 7 days while the rest of the Dashboard defaults to 30 (next_update_v2.js:11, existing and labelled)"
+  - "DF4: product-debt: return to the originally requested page after login (needs an oauth_states change and open-redirect care)"
+  - "DF5: tech-debt: allow-list for escalation_status and rare_spawn_type (not on the session flow)"
+  - "DF6: tech-debt: push to main, production rebuild and deploy of this plan's work (user must ask per turn)"
+  - "DF7: product-debt: refresh the open-session banner on tab focus or from the 30s MainHUD poll (page-load snapshot accepted, R8)"
+
+checklist:
+  - '- [x] BATCH_1: START_PAGE_AND_TRACKER_ROUTE'
+  - '- [x] BATCH_2: LINKS_THAT_MEAN_THE_TRACKER'
+  - '- [x] BATCH_3: SESSION_VALUE_GUARD'
+  - '- [x] BATCH_4: OPEN_SESSION_BANNER'
+
+# CRITIQUE-LOG
+# R1 HAS_CRITICAL C1 stale KNOWN_FAILURES -> fixed
+# ACCEPTED_RISKS m1 banner is a page-load snapshot (R8); refresh on focus deferred as DF7
+# ACCEPTED_RISKS m7 stale loot hint in end dialog; read /api/dashboard .session on dialog open while implementing BATCH_4 (executor note)
+# ACCEPTED_RISKS m8 session_id null counts as missing, non-integer gives 400, body validation first as in /bonus (executor note, BATCH_3)
+# ACCEPTED_RISKS m9 NaN tests must send raw content= bodies (httpx rejects nan in json=), as tests/test_run_loot.py:264
+# ACCEPTED_RISKS m10 BATCH_4 browser-qa flow also enters 9999999999999999 as loot and checks message and kept values
+# ACCEPTED_RISKS m11 drop the "no request BATCH_3 did not make" clause unless a request-log assertion is added
+# ACCEPTED_RISKS m12 PRIORITY wording singular; both endpoints intended (Q6)
+# ACCEPTED_RISKS m13 README lines 69, 70, 77 old page names; fix in BATCH_2 edit if trivial
+# R2 CLEAN HASH=50a33a1f30abb933544d9377b9347527fc33cde634c32b1f085ef0f987d1089a

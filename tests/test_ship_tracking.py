@@ -1378,11 +1378,11 @@ def test_statistics_page_without_session_returns_login_page(isolated, monkeypatc
 
 
 # ---------------------------------------------------------------------------
-# DESIGN.OWN_FIT_SITE.boot: fit_site_performance is ONLY in the /statistics
-# boot; /progression's boot keeps its existing keys and gains none.
+# DESIGN.OWN_FIT_SITE.boot: the moved per-site/per-ship stats live ONLY in the
+# /statistics boot; /pilots' boot keeps its own keys and gains none of them.
 # ---------------------------------------------------------------------------
 
-def test_progression_boot_unchanged_no_fit_site_performance_key(isolated, monkeypatch):
+def test_pilots_boot_unchanged_no_statistics_keys(isolated, monkeypatch):
     app = isolated
     a = api_client(app)
     assert authenticate(app, monkeypatch, a, 1001).status_code == 303
@@ -1391,11 +1391,16 @@ def test_progression_boot_unchanged_no_fit_site_performance_key(isolated, monkey
                 ships_json=gila_fit_a_ships_json(), combined_bounty=10_000_000,
                 bounty_split_json=json.dumps({"1001": 10_000_000}), esi_synced_at="2026-09-05T12:10:00+00:00")
 
-    boot = boot_json(a.get("/pilots/progression"))
-    assert "fit_site_performance" not in boot
-    for key in ("page", "characters", "luck_stats", "site_performance", "ship_performance",
-                "ship_site_performance", "ship_coverage", "version"):
+    boot = boot_json(a.get("/pilots"))
+    for key in ("fit_site_performance", "luck_stats", "site_performance", "ship_performance", "ship_site_performance"):
+        assert key not in boot
+    for key in ("page", "characters", "version"):
         assert key in boot
+
+    stats_boot = boot_json(a.get("/statistics"))
+    for key in ("fit_site_performance", "luck_stats", "site_performance", "ship_performance",
+                "ship_site_performance", "ship_coverage", "version"):
+        assert key in stats_boot
 
 
 # ===========================================================================

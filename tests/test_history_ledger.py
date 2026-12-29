@@ -647,7 +647,7 @@ import io as _io
 CSV_HEADER = ["run_id", "session_id", "started_at_utc", "ended_at_utc", "system", "site", "variant", "ships",
               "fit_labels", "duration_seconds", "bounty_isk", "isk_per_hour", "escalation", "escalation_status",
               "escalation_value_isk", "rare_spawn", "rare_spawn_value_isk", "loot_value_isk", "salvage_value_isk",
-              "total_isk"]
+              "total_isk", "ess_share_isk", "session_loot_share_isk", "session_salvage_share_isk", "income_isk"]
 CSV_URL = "/api/history/runs.csv"
 
 
@@ -753,7 +753,9 @@ def test_csv_column_values_for_plain_run(isolated, monkeypatch):
     assert row["fit_labels"] == "Alpha; PvE Full"
     assert row["duration_seconds"] == "1800"
     assert row["bounty_isk"] == "3000000"
-    assert row["isk_per_hour"] == "6000000"
+    # BATCH_5: isk_per_hour moved to the Ratting ISK/h basis (bounty + rare, here, since this
+    # plain run has no session to pool loot/salvage/ESS with).
+    assert row["isk_per_hour"] == "10000000"
     assert row["escalation"] == "Hideaway" and row["escalation_status"] == "Sold"
     assert row["escalation_value_isk"] == "5000000"
     assert row["rare_spawn"] == "Rare Spawn" and row["rare_spawn_value_isk"] == "2000000"
@@ -906,7 +908,10 @@ def test_csv_pure_writer_header_and_rows(isolated):
 def test_csv_header_has_loot_and_salvage_before_total(csv_seeded):
     r = get_csv(csv_seeded["client"])
     assert r.status_code == 200
-    assert parse_csv(r.text)[0][-3:] == ["loot_value_isk", "salvage_value_isk", "total_isk"]
+    # BATCH_5: loot_value_isk/salvage_value_isk/total_isk keep their relative order; the four
+    # new ess/share/income columns follow total_isk rather than sitting between them.
+    assert parse_csv(r.text)[0][-7:-4] == ["loot_value_isk", "salvage_value_isk", "total_isk"]
+    assert parse_csv(r.text)[0][-4:] == ["ess_share_isk", "session_loot_share_isk", "session_salvage_share_isk", "income_isk"]
 
 
 def test_csv_row_total_includes_run_loot_and_salvage(isolated, monkeypatch):
@@ -921,3 +926,137 @@ def test_csv_row_total_includes_run_loot_and_salvage(isolated, monkeypatch):
     [row] = csv_dicts(get_csv(client).text)
     assert row["loot_value_isk"] == "4000000" and row["salvage_value_isk"] == "1500000"
     assert row["total_isk"] == "15500000"   # bounty + escalation + rare + loot + salvage
+
+
+# ---------------------------------------------------------------------------
+# BATCH_2 (plan-spec-dashboard-isk-chart-redesign-followup-1): run_sessions
+# and summary.escalations / summary.escalation_rate on the /history route
+# ---------------------------------------------------------------------------
+
+def insert_session(app, *, started, ended, status="complete", user_id=1, loot=0, salvage=0):
+    sql = "INSERT INTO sessions(user_id,started_at,ended_at,status,loot_value,salvage_value) VALUES(?,?,?,?,?,?)"
+    args = (user_id, iso(started), iso(ended), status, loot, salvage)
+    with app.db() as c:
+        if app.USE_POSTGRES:
+            return c.execute(sql + " RETURNING id", args).fetchone()["id"]
+        return c.execute(sql, args).lastrowid
+
+
+def test_summary_escalation_rate_is_zero_with_no_runs(isolated, monkeypatch):
+    app = isolated
+    client = api_client(app)
+    authenticate(app, monkeypatch, client, 90000001)
+    h = get_history(client)
+    assert h["summary"]["escalations"] == 0
+    assert h["summary"]["escalation_rate"] == 0
+    assert h["run_sessions"] == {}
+
+
+def test_summary_escalation_rate_counts_only_runs_with_an_escalation_name(isolated, monkeypatch):
+    app = isolated
+    client = api_client(app)
+    authenticate(app, monkeypatch, client, 90000001)
+    insert_csv_run(app, ended=NOW - timedelta(hours=1), esc_name="Hideaway", esc_status="Sold", esc_value=1)
+    insert_csv_run(app, ended=NOW - timedelta(hours=2))
+    insert_csv_run(app, ended=NOW - timedelta(hours=3))
+    h = get_history(client)
+    assert h["summary"]["escalations"] == 1
+    assert h["summary"]["escalation_rate"] == pytest.approx(100 / 3)
+
+
+def test_run_sessions_omits_a_run_whose_session_is_still_open(isolated, monkeypatch):
+    app = isolated
+    client = api_client(app)
+    authenticate(app, monkeypatch, client, 90000001)
+    sid = insert_session(app, started=NOW - timedelta(hours=1), ended=NOW - timedelta(minutes=30), status="active")
+    insert_csv_run(app, ended=NOW - timedelta(minutes=40), session_id=sid)
+    h = get_history(client)
+    assert h["run_sessions"] == {}
+
+
+def test_run_sessions_never_includes_another_users_session(isolated, monkeypatch):
+    app = isolated
+    client = api_client(app)
+    authenticate(app, monkeypatch, client, 90000001)
+    other_uid = 9001
+    with app.db() as c:
+        c.execute("INSERT INTO users(id,created_at) VALUES(?,?) ON CONFLICT(id) DO NOTHING", (other_uid, int(time.time())))
+    other_sid = insert_session(app, started=NOW - timedelta(hours=2), ended=NOW - timedelta(hours=1), user_id=other_uid)
+    insert_csv_run(app, ended=NOW - timedelta(minutes=50), session_id=other_sid, user_id=other_uid)
+    my_sid = insert_session(app, started=NOW - timedelta(hours=2), ended=NOW - timedelta(hours=1))
+    insert_csv_run(app, ended=NOW - timedelta(minutes=40), session_id=my_sid)
+    h = get_history(client)
+    assert set(h["run_sessions"]) == {str(my_sid)}
+
+
+def test_run_sessions_includes_a_session_outside_the_first_20(isolated, monkeypatch):
+    app = isolated
+    client = api_client(app)
+    authenticate(app, monkeypatch, client, 90000001)
+    sids = []
+    for i in range(25):
+        sid = insert_session(app, started=NOW - timedelta(hours=i + 1), ended=NOW - timedelta(minutes=i + 1))
+        insert_csv_run(app, ended=NOW - timedelta(minutes=i + 1), session_id=sid)
+        sids.append(sid)
+    h = get_history(client, days=30)
+    assert h["session_total"] == 25
+    assert len(h["sessions"]) == 20  # session_slice, page 1 of sessions_per_page=20
+    oldest_sid = sids[-1]  # ended earliest -> last by ended_at DESC -> outside the 20-item session_slice
+    assert oldest_sid not in [s["id"] for s in h["sessions"]]
+    assert str(oldest_sid) in h["run_sessions"]  # but its run is on run_page 1, so it must still be present
+
+
+# ---------------------------------------------------------------------------
+# BATCH_5 (plan-spec-dashboard-isk-chart-redesign-followup-2): DESIGN.HISTORY
+# ratting_isk_hr/income/income_parts/provisional/income_note, evening_sessions
+# and evening_sites on run_sessions/sessions.
+# ---------------------------------------------------------------------------
+
+def test_income_note_no_session_when_run_has_no_session(isolated, monkeypatch):
+    app = isolated
+    client = api_client(app)
+    authenticate(app, monkeypatch, client, 90000001)
+    insert_csv_run(app, ended=NOW - timedelta(minutes=30), bounty=1_000_000, session_id=None)
+    h = get_history(client)
+    run = h["runs"][0]
+    assert run["income"] is not None
+    assert run["income_note"] == "no session, ESS not included"
+    assert run["provisional"] is True  # bounty itself is still unconfirmed by ESI
+
+
+def test_income_note_open_when_session_still_active(isolated, monkeypatch):
+    app = isolated
+    client = api_client(app)
+    authenticate(app, monkeypatch, client, 90000001)
+    sid = insert_session(app, started=NOW - timedelta(hours=1), ended=NOW, status="active")
+    insert_csv_run(app, ended=NOW - timedelta(minutes=30), bounty=1_000_000, session_id=sid)
+    h = get_history(client)
+    run = h["runs"][0]
+    assert run["income_note"] == "session still open, ESS missing"
+
+
+def test_income_note_bad_end_when_session_end_is_in_the_future(isolated, monkeypatch):
+    app = isolated
+    client = api_client(app)
+    authenticate(app, monkeypatch, client, 90000001)
+    sid = insert_session(app, started=NOW - timedelta(hours=1), ended=NOW + timedelta(hours=1))
+    insert_csv_run(app, ended=NOW - timedelta(minutes=30), bounty=1_000_000, session_id=sid)
+    h = get_history(client)
+    run = h["runs"][0]
+    assert run["income_note"] == "session end not valid, ESS not included"
+
+
+def test_evening_sessions_and_sites_count_across_the_whole_account(isolated, monkeypatch):
+    app = isolated
+    client = api_client(app)
+    authenticate(app, monkeypatch, client, 90000001)
+    sid1 = insert_session(app, started=NOW - timedelta(hours=2), ended=NOW - timedelta(hours=1, minutes=30))
+    sid2 = insert_session(app, started=NOW - timedelta(hours=1, minutes=20), ended=NOW - timedelta(minutes=50))
+    insert_csv_run(app, ended=NOW - timedelta(hours=1, minutes=35), bounty=1_000_000, session_id=sid1)
+    insert_csv_run(app, ended=NOW - timedelta(minutes=55), bounty=1_000_000, session_id=sid2)
+    insert_csv_run(app, ended=NOW - timedelta(minutes=52), bounty=1_000_000, session_id=sid2)
+    h = get_history(client)
+    for sid in (sid1, sid2):
+        rs = h["run_sessions"][str(sid)]
+        assert rs["evening_sessions"] == 2
+        assert rs["evening_sites"] == 3
