@@ -1,0 +1,17 @@
+# Self-hosted install: `cp .env.example .env`, fill in EVE_CLIENT_ID, then `docker compose up -d --build`.
+services:
+  tracker:
+    build: .
+    image: eve-ratting-tracker:local
+    container_name: eve-ratting-tracker
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # Loopback only; put a reverse proxy with HTTPS in front for anything beyond your own machine (see docs/INSTALL.md).
+      - "127.0.0.1:${TRACKER_PORT:-8000}:8000"
+    volumes:
+      - tracker-data:/data
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  tracker-data:

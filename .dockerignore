@@ -1,0 +1,10 @@
+.git
+.env
+*.db
+node_modules
+.venv
+__pycache__
+tests
+docs
+plan-spec-*.yaml
+test-results

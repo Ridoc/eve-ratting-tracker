@@ -280,9 +280,14 @@ class Accounts:
         return claims
 
     async def exchange(self, code, verifier):
-        data = {"grant_type": "authorization_code", "code": code, "redirect_uri": self.callback_url, "code_verifier": verifier, "client_id": self.client_id}
+        data = {"grant_type": "authorization_code", "code": code, "redirect_uri": self.callback_url, "code_verifier": verifier}
+        # EVE rejects a request that names the client twice: confidential apps authenticate with HTTP Basic only,
+        # public (PKCE-only) apps put client_id in the body. Same rule as the refresh call in app.py.
+        auth = (self.client_id, self.client_secret) if self.client_secret else None
+        if not auth:
+            data["client_id"] = self.client_id
         async with httpx.AsyncClient(timeout=30) as client:
-            r = await client.post("https://login.eveonline.com/v2/oauth/token", data=data, auth=(self.client_id, self.client_secret) if self.client_secret else None)
+            r = await client.post("https://login.eveonline.com/v2/oauth/token", data=data, auth=auth)
             r.raise_for_status()
             return r.json()
 

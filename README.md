@@ -2,41 +2,57 @@
 
 A web-based tracker for EVE Online ratting sessions. It combines a live site timer and site helper with ESI data so you can keep track of **bounties, ESS payouts, loot, salvage, escalations, rare spawns, session performance, and ISK per hour** across one or multiple characters.
 
-**Live tracker:** https://eve-ratting-tracker.onrender.com
+## Quick start
+
+Self-host with Docker Compose (full manual, Windows and from-source options: [docs/INSTALL.md](docs/INSTALL.md)):
+
+```bash
+git clone https://github.com/Ridoc/eve-ratting-tracker.git && cd eve-ratting-tracker
+cp .env.example .env        # set EVE_CLIENT_ID (register an app at developers.eveonline.com)
+docker compose up -d --build
+```
+
+Then open <http://localhost:8000> and log in with EVE Online. Data is kept in a Docker volume.
 
 The tracker is designed to stay useful even when ESI is delayed or temporarily unavailable: site timing and manual results are saved first, while ESI synchronization catches up separately.
 
 ## Screenshots
 
-### Performance Dashboard
+### Dashboard (start page)
 
-Review session income, average ratting ISK/h, best sessions, recent activity, and connected characters.
+Total ISK, Ratting ISK/h with confidence, best and recommended site, and the per-site ISK/h chart (by ship, by site type, with corp average and trend lines).
 
-[![EVE Ratting Tracker Dashboard](docs/screenshots/dashboard.webp)](docs/screenshots/dashboard.webp?raw=1)
+[![Dashboard](docs/screenshots/dashboard.webp)](docs/screenshots/dashboard.webp?raw=1)
 
 ### Live Site Tracker
 
-Choose the site and variant, track the active timer, and use the wave/trigger helper while running the anomaly.
+Timer, typical pace and reference time for the chosen site, and the wave helper with "kill first" EWAR callouts.
 
-[![EVE Ratting Tracker active site](docs/screenshots/tracker.webp)](docs/screenshots/tracker.svg?raw=1)
+[![Active site with wave helper](docs/screenshots/tracker.webp)](docs/screenshots/tracker.webp?raw=1)
 
 ### History
 
-Browse every completed site in one table, including duration, bounty, ISK/h, bonuses, loot, salvage, ESS payments, escalations, and rare-spawn results. A site that belongs to a session shows the session number; click it to see and correct the session's totals.
+Every completed site in one filterable, sortable table with session numbers, ISK/h, bonuses, loot and salvage, plus CSV export.
 
-[![EVE Ratting Tracker History](docs/screenshots/history.webp)](docs/screenshots/history.webp?raw=1)
+[![History](docs/screenshots/history.webp)](docs/screenshots/history.webp?raw=1)
 
-> The screenshots above use fictional characters and generated demo values. No real player or account data is shown.
+### Statistics
+
+Site, ship and fit performance, escalation and rare-spawn rates, and the corp comparison.
+
+[![Statistics](docs/screenshots/statistics.webp)](docs/screenshots/statistics.webp?raw=1)
+
+> The screenshots use a fictional pilot and generated demo values; no real player or account data is shown. Regenerate them with `python tools/demo_screenshots.py` (needs Playwright and Pillow, see `requirements-test.txt`).
 
 ## Main Features
 
 - **EVE SSO / ESI integration** for character data, wallet activity, bounty information, ESS payouts, location, ship information, skills, and training queue.
 - **Multiple characters** under the same tracker account, with one character designated as Main.
 - **Site timer** with pause/resume support and immediate local saving.
-- **Site and variant selection** with an Angel Cartel anomaly catalog covering the available anomaly tiers.
+- **Site catalog** covering Level 1-10 anomalies and escalations for all five pirate factions (Angel Cartel, Blood Raiders, Guristas, Sansha's Nation, Serpentis), checked against the EVE University wiki. The site picker has a faction filter and preselects the faction of the region your character is in (ESI location).
 - **Wave and trigger helper** for supported sites, including site-specific variants where applicable.
 - **Reference time** card while a site runs: your own median/best completed time for that site (per ship and fit), a live "left to / over your median" delta, and corp median lines when corp sharing is on.
-- **EWAR kill-first infrastructure** for the wave helper: renders priority callouts and row badges from `static/npc_ewar_data.js` (only NPCs with a cited source are listed).
+- **EWAR kill-first infrastructure** for the wave helper (scram, point, web, jam, neut, damp, track, paint): renders priority callouts and row badges per wave from `static/npc_ewar_data.js` and `static/npc_ewar_data_l9_10.js` (only NPCs with a cited source are listed).
   - Add an NPC: one line in `npc_ewar_data.js` (`'<exact name>':{tags:[...],src:'https://...'}`) with a source that states the EWAR, then bump its `?v=` token in `templates/react.html`.
   - Add a tag: an `EWAR_TAG_INFO` entry plus a `.ewar-<tag>` rule in `static/app.css` (stats_wave section).
 - **Session tracking** so multiple sites can be grouped into one ratting session, and sessions on the same evening grouped for ESS matching.
@@ -46,10 +62,14 @@ Browse every completed site in one table, including duration, bounty, ISK/h, bon
 - **History** with one site table and editable results; a session is corrected by clicking its number in the Session column, which opens its totals, loot, salvage and a Delete option. Its ISK/hr column is the dashboard chart's Ratting ISK/h basis (bounty + ESS share + loot + salvage + rare drop), not bounty alone, so a site reads the same way everywhere.
   - Filter the site table by text (anomaly, variant, system, ship, fit), site, ship and date range, and sort by Date, System, Anomaly, Ship, Time, Bounty or ISK/hr. Filter and sort state lives in the URL, so views can be bookmarked and the pager keeps them.
   - **Download CSV** exports every run matching the current filters and sort (not just the visible page) from `/api/history/runs.csv`, `isk_per_hour` on the same Ratting ISK/h basis as the site table; `ess_share_isk`, `session_loot_share_isk` and `session_salvage_share_isk` break that figure's shares out, and `income_isk` is their sum with bounty and the rare drop (bounty_isk, loot_value_isk, salvage_value_isk and total_isk stay the run's own, unapportioned values). Text cells starting with `=`, `+`, `-`, `@`, tab or CR are prefixed with `'` so spreadsheets do not run them as formulas.
-  - TODO: `docs/screenshots/history.webp` predates the filter bar and Ship column and needs to be retaken.
 - **Statistics** for site performance, escalation rates, rare spawns, ship performance, ship × site, fits by site and milestones, with a Corp compare section (character SP and training queue stay under **Pilots**).
 - **Statistics → Fit by Site** ranks your own ships and fits by average ISK/h at each site, with an on-demand corp comparison; **History → Corp compare** and **Statistics → Corp compare** share the same data and request.
+- **Corp page** (`/corp`, opt-in sharing) comparing pilots, ships and sites within your corporation.
 - **Background ESI synchronization** so an ESI delay does not stop the active tracker.
+
+## Installation
+
+See **[docs/INSTALL.md](docs/INSTALL.md)**: EVE application setup (scopes and callback URL), Docker Compose (`docker-compose.yml`, `Dockerfile`, `.env.example`), Windows `RUN_TRACKER.bat`, running from source, configuration reference and troubleshooting.
 
 ## How to Use
 
